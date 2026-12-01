@@ -157,6 +157,31 @@ if (process.platform !== 'win32') {
   check('GET reports the pending shutdown', typeof readBack.json?.scheduled?.at, 'number')
   check('GET reports the platform', readBack.json?.platform, process.platform)
 
+  // The record is a mirror of what we asked Windows to do, not a query, so it
+  // must age out on its own: a `shutdown /a` in another terminal cancels the
+  // real thing without telling us, and a deadline already past is over anyway.
+  // Push the clock past the deadline instead of waiting ten real seconds.
+  const realNow = Date.now
+  try {
+    Date.now = () => realNow() + 3_600_000
+    const expired = await call(makeReq({ method: 'GET' }))
+    check('a deadline already reached is not reported as pending', expired.json?.scheduled, null)
+  } finally {
+    Date.now = realNow
+  }
+
+  // A zero-second delay would start the shutdown before anyone could cancel it,
+  // so the route floors it rather than trusting the caller's number.
+  spawnCalls.length = 0
+  await call(makeReq({
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify({ delaySeconds: 0 }),
+  }))
+  const floorCall = spawnCalls.filter(c => !c.args.includes('/a')).at(-1)
+  const floorArgs = floorCall?.args ?? []
+  check('a zero delay is floored, never immediate', floorArgs[floorArgs.indexOf('/t') + 1], '10')
+
   // A too-large delay is clamped, not rejected outright. The re-arm cancels
   // first, so the schedule call is the LAST spawn, not the first.
   spawnCalls.length = 0
