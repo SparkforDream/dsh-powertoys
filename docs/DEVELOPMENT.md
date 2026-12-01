@@ -69,6 +69,13 @@ POST open-in-app/open         -> {app,path} -> {"ok":true}
 - 挂载在 `shell.overlay` 的 `AlertRuntime`（`powertoys:alert`）读取 `useSessionStatus(...).pendingInteraction`（由 `ui-approval` 与 `ui-user-questions` 投影出的持续状态）：为真时立即响一次并按 `intervalSec` 定时重响，转假、关闭模块或超过 `maxSeconds` 后立即停止。
 - 自定义音频以 data URL 存入 IndexedDB（上限 4 MB），配置中仅记录文件名；内置音（`chime` / `pulse` / `bell`）由 `AudioContext` 合成，首次用户手势时自动解锁。
 
+### 6. 本轮结束提醒与自动关机
+
+- **触发判据**：挂载在 `shell.overlay` 的 `TurnEndRuntime`（`powertoys:turnend`）用 `useSessionStatus` 的选择器只取「哪些 session 正在 running」，拼成字符串。选择器只返回这一串布尔结果，`pendingInteraction` / `completionUnread` 的任何变化都不会重跑 effect。上一次快照里有、这一次没有的 session 就是刚结束的那一轮，被取消或失败的一轮同样成立。
+- **一次性意图**：两个开关存在模块级 store 里，**不进 localStorage**。写入存储会让「几天前点过的一次关机」在下次启动时继续生效，这是最危险的一种持久化。触发后调用 `disarm()` 自动关闭；「恢复默认」同样会清空它们。
+- **重复提醒**：是否停止重复只看 `alertRepeat`，不看 `alertArmed`。触发本身会把 `alertArmed` 置假，若把两者混在一起判断，刚启动的重复会被自己的触发立刻终止。
+- **关机**：浏览器半身 POST `powertoys/shutdown`，由宿主半身注册的同名 exact 路由执行。路由先过 `connection.requestRejection()` 的 Host/Origin 与登录 cookie 围栏，再校验方法、`application/json`、body 形状与平台；`spawn('shutdown', [...])` 只传 argv，不拼 shell 字符串。重复排程会先 `/a` 取消旧的，避免堆叠。非 win32 一律 501，不执行任何命令。
+
 ## 三、本地安装与隔离验证
 
 桌面 `desktop` profile 由 Electron 独占管理，`dsh plugin --profile desktop` 会被拒绝，因此使用 junction 挂载并修改 `cordis.patch.yml`（必须使用 `- insert:`，裸 `- id:` 为覆盖已有行）。
@@ -106,6 +113,7 @@ node --check lib/index.js
 node --check lib/client.js
 node test/client-registration.mjs
 node test/client-render.mjs
+node test/shutdown-route.mjs
 node test/ask-fold.mjs
 node test/verify.mjs
 

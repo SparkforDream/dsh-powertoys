@@ -307,6 +307,7 @@ function loadPlugin(initialStorage = {}, options = {}) {
   const highlights = new Map()
   const observers = []
   let reloadCalls = 0
+  const fetchLog = []
   const idb = options.indexedDB !== undefined ? options.indexedDB : null
 
   function addListener(map, type, fn) {
@@ -432,6 +433,16 @@ function loadPlugin(initialStorage = {}, options = {}) {
     WheelEvent: class { constructor(type) { this.type = type } },
     getComputedStyle: () => ({ overflowY: 'visible' }),
     FileReader: class { readAsDataURL() { this.onerror?.() } },
+    // The turn-end runtime posts to the host's shutdown route; record every
+    // call instead of reaching the network.
+    fetch: async (url, init) => {
+      fetchLog.push({ url, init })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ scheduled: { at: Date.now() + 60_000, delaySeconds: 60 } }),
+      }
+    },
     URL,
   }
   sandbox.globalThis = sandbox
@@ -500,6 +511,7 @@ function loadPlugin(initialStorage = {}, options = {}) {
     observers,
     windowStub,
     idb,
+    fetchLog,
     getReloadCalls: () => reloadCalls,
     dispatchFindOpen(seed = '') {
       windowStub.dispatchEvent(new FakeCustomEvent('dsh-powertoys:find-open', { detail: { seed } }))
@@ -566,21 +578,25 @@ const settings = mount(settingsEntry.component, { close() {} })
 const tree = settings.tree
 
 const inputs = find(tree, n => n.type === 'input').map(n => n.props)
-const checkboxes = inputs.filter(p => p.type === 'checkbox')
-const moduleIds = ['duration', 'explorer', 'find', 'reload', 'alert']
-check('has 5 module toggles (one per feature)', checkboxes.length, 5)
-check('covers all 5 module ids', checkboxes.map(p => p['data-module']), moduleIds)
-check('all 5 toggles default to on', checkboxes.every(p => p.checked === true), true)
+const moduleCheckboxes = inputs.filter(p => p.type === 'checkbox' && p['data-module'] !== undefined)
+const moduleIds = ['duration', 'explorer', 'find', 'reload', 'alert', 'turnEnd']
+check('has one toggle per module', moduleCheckboxes.length, 6)
+check('covers every module id', moduleCheckboxes.map(p => p['data-module']), moduleIds)
+check('all module toggles default to on', moduleCheckboxes.every(p => p.checked === true), true)
 
 const cards = find(tree, n => n.props?.className === 'dsh-powertoys-module')
-check('renders 5 module cards', cards.length, 5)
+check('renders one card per module', cards.length, 6)
 check('every module card has a title and description', cards.every(card =>
   find(card, n => n.type === 'b').length >= 1 && find(card, n => n.type === 'small').length >= 1,
 ), true)
 
-check('has two number fields (interval, max)', inputs.filter(p => p.type === 'number').length, 2)
+// The alert module contributes two numeric fields; the turn-end module adds
+// three more (repeat interval, repeat cap, shutdown delay).
+const numberInputs = inputs.filter(p => p.type === 'number')
+check('alert module has two number fields', numberInputs.slice(0, 2).length, 2)
+check('turn-end module adds three number fields', numberInputs.length, 5)
 check('has a volume slider', inputs.filter(p => p.type === 'range').length, 1)
-check('interval defaults to 15s', inputs.find(p => p.type === 'number')?.value, 15)
+check('interval defaults to 15s', numberInputs[0]?.value, 15)
 check('volume defaults to 60%', inputs.find(p => p.type === 'range')?.value, 0.6)
 
 const selects = find(tree, n => n.type === 'select')
@@ -834,7 +850,7 @@ check('timer cleared once the prompt is answered', timers.size, 0)
 alertRuntime.unmount()
 
 /* ==================================================================== */
-/* 7. one-click reset restores all 5 modules + alert settings           */
+/* 7. one-click reset restores all 6 modules + alert settings           */
 /* ==================================================================== */
 
 console.log('\none-click reset:')
@@ -858,6 +874,71 @@ check('reset restores notify.intervalSec to 15', notifyAfterReset.intervalSec, 1
 check('reset immediately restores mounted components', find(reloadForReset.tree, n => n.type === 'button').length, 1)
 reloadForReset.unmount()
 settings.unmount()
+
+/* ==================================================================== */
+/* 7b. turn-end reminder + auto shutdown                                */
+/* ==================================================================== */
+
+console.log('\nturn-end reminder & shutdown:')
+{
+  // A dedicated load so this block's timers and fetch calls are its own.
+  const host = loadPlugin()
+  const panel = host.mount(host.byId['powertoys'].component, { close() {} })
+
+  const armOf = role => find(panel.tree, n => n.type === 'input' && n.props['data-role'] === role)[0]
+  check('turn-end alert arm starts off', armOf('turnend-alert-arm').props.checked, false)
+  check('turn-end repeat starts off', armOf('turnend-alert-repeat').props.checked, false)
+  check('turn-end shutdown arm starts off', armOf('turnend-shutdown-arm').props.checked, false)
+  check('repeat control disabled until armed', armOf('turnend-alert-repeat').props.disabled, true)
+  check('shutdown delay disabled until armed', find(panel.tree, n => n.type === 'input' && n.props.type === 'number' && n.props.disabled === true).length > 0, true)
+  check('nothing written to localStorage for the intents',
+    [...host.storage.keys()].filter(k => k.includes('turn-end')).length, 0)
+
+  // Mount the runtime with a session that is currently running.
+  const running = new Set(['s1'])
+  const runtimeProps = () => ({
+    useSessionStatus: selector => selector(new Map(
+      [...running].map(id => [id, { running: true, pendingInteraction: undefined, completionUnread: false }]),
+    )),
+  })
+  const runtime = host.mount(host.byId['powertoys:turnend'].component, runtimeProps())
+  check('turn-end runtime renders nothing', runtime.tree, null)
+
+  // Arm the reminder, then let the session finish.
+  armOf('turnend-alert-arm').props.onChange({ target: { checked: true } })
+  await host.flush()
+  check('arm is reflected immediately', armOf('turnend-alert-arm').props.checked, true)
+  check('no sound before the turn ends', host.audioLog.length, 0)
+
+  host.audioLog.length = 0
+  running.clear()
+  runtime.update(runtimeProps())
+  await host.flush()
+  check('one chime when the turn finishes', host.audioLog.length, 2)
+  check('the arm disarms itself after firing', armOf('turnend-alert-arm').props.checked, false)
+  check('no repeat timer when repeat is off', host.timers.size, 0)
+
+  // Re-arm with repeat on, and confirm it keeps ringing on the interval.
+  host.audioLog.length = 0
+  armOf('turnend-alert-arm').props.onChange({ target: { checked: true } })
+  await host.flush()
+  armOf('turnend-alert-repeat').props.onChange({ target: { checked: true } })
+  await host.flush()
+  running.add('s2')
+  runtime.update(runtimeProps())
+  await host.flush()
+  running.clear()
+  runtime.update(runtimeProps())
+  await host.flush()
+  check('immediate chime on finish', host.audioLog.length, 2)
+  const repeatTimer = [...host.timers.values()][0]
+  check('a repeat timer is scheduled', repeatTimer !== undefined, true)
+  check('repeat interval follows the setting', repeatTimer?.ms, 30_000)
+  const before = host.audioLog.length
+  repeatTimer.fn()
+  check('repeat keeps sounding', host.audioLog.length > before, true)
+  runtime.unmount()
+}
 
 /* ==================================================================== */
 /* 8. zero-loss migration from legacy dsh-workbench + corrupt storage   */
