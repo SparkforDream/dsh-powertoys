@@ -433,14 +433,23 @@ function loadPlugin(initialStorage = {}, options = {}) {
     WheelEvent: class { constructor(type) { this.type = type } },
     getComputedStyle: () => ({ overflowY: 'visible' }),
     FileReader: class { readAsDataURL() { this.onerror?.() } },
-    // The turn-end runtime posts to the host's shutdown route; record every
-    // call instead of reaching the network.
+    // The turn-end runtime queries/posts to the host's shutdown route; record
+    // every call instead of reaching the network.
     fetch: async (url, init) => {
       fetchLog.push({ url, init })
+      if (typeof options.fetchHandler === 'function') return options.fetchHandler(url, init)
+      if (!init || (init.method ?? 'GET').toUpperCase() === 'GET') {
+        return { ok: true, status: 200, json: async () => ({ platform: 'win32', supported: true, scheduled: null }) }
+      }
+      const parsed = typeof init.body === 'string' ? JSON.parse(init.body) : {}
+      if (parsed.cancel === true) {
+        return { ok: true, status: 200, json: async () => ({ cancelled: true, message: '', scheduled: null }) }
+      }
+      const delay = Number.isFinite(parsed.delaySeconds) ? parsed.delaySeconds : 60
       return {
         ok: true,
         status: 200,
-        json: async () => ({ scheduled: { at: Date.now() + 60_000, delaySeconds: 60 } }),
+        json: async () => ({ scheduled: { at: Date.now() + delay * 1000, delaySeconds: delay } }),
       }
     },
     URL,
@@ -831,9 +840,10 @@ check('dsh-powertoys:features records alert=false', JSON.parse(storage.get('dsh-
 check('dsh-powertoys:notify stays synced with enabled=false', JSON.parse(storage.get('dsh-powertoys:notify')).enabled, false)
 
 // Alert sub-controls in settings should be disabled when alert is off.
-const alertNumbersOff = find(settings.tree, n => n.type === 'input' && n.props.type === 'number')
-const alertSelectOff = find(settings.tree, n => n.type === 'select')[0]
-const alertRangeOff = find(settings.tree, n => n.type === 'input' && n.props.type === 'range')[0]
+const alertCardOff = find(settings.tree, n => n.props?.['data-module'] === 'alert')[0]
+const alertNumbersOff = find(alertCardOff, n => n.type === 'input' && n.props.type === 'number')
+const alertSelectOff = find(alertCardOff, n => n.type === 'select')[0]
+const alertRangeOff = find(alertCardOff, n => n.type === 'input' && n.props.type === 'range')[0]
 check('alert sub-settings number inputs disabled when off', alertNumbersOff.every(n => n.props.disabled === true), true)
 check('alert sound select disabled when off', alertSelectOff.props.disabled, true)
 check('alert volume slider disabled when off', alertRangeOff.props.disabled, true)
@@ -886,58 +896,187 @@ console.log('\nturn-end reminder & shutdown:')
   const panel = host.mount(host.byId['powertoys'].component, { close() {} })
 
   const armOf = role => find(panel.tree, n => n.type === 'input' && n.props['data-role'] === role)[0]
-  check('turn-end alert arm starts off', armOf('turnend-alert-arm').props.checked, false)
-  check('turn-end repeat starts off', armOf('turnend-alert-repeat').props.checked, false)
-  check('turn-end shutdown arm starts off', armOf('turnend-shutdown-arm').props.checked, false)
-  check('repeat control disabled until armed', armOf('turnend-alert-repeat').props.disabled, true)
-  check('shutdown delay disabled until armed', find(panel.tree, n => n.type === 'input' && n.props.type === 'number' && n.props.disabled === true).length > 0, true)
-  check('nothing written to localStorage for the intents',
-    [...host.storage.keys()].filter(k => k.includes('turn-end')).length, 0)
+  const byRole = (tree, role) => find(tree, n => n.props?.['data-role'] === role)[0]
+  const textOf = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    return textOf(node.children)
+  }
 
-  // Mount the runtime with a session that is currently running.
-  const running = new Set(['s1'])
+  check('turn-end alert arm starts off', armOf('turnend-alert-arm').props.checked, false)
+  check('turn-end repeat defaults on (alarm mode)', armOf('turnend-alert-repeat').props.checked, true)
+  check('turn-end shutdown arm starts off', armOf('turnend-shutdown-arm').props.checked, false)
+  check('repeat control editable before arming (no deadlock)', armOf('turnend-alert-repeat').props.disabled, false)
+  check('nothing written to localStorage for the intents',
+    [...host.storage.keys()].filter(k => k.includes('turn-end') || k.includes('turnEnd')).length, 0)
+
+  // Mount the runtime with two concurrent running sessions.
+  const running = new Set(['s1', 's2'])
   const runtimeProps = () => ({
     useSessionStatus: selector => selector(new Map(
       [...running].map(id => [id, { running: true, pendingInteraction: undefined, completionUnread: false }]),
     )),
   })
   const runtime = host.mount(host.byId['powertoys:turnend'].component, runtimeProps())
-  check('turn-end runtime renders nothing', runtime.tree, null)
+  await host.flush()
+  check('turn-end runtime renders nothing while idle & unarmed', runtime.tree, null)
 
-  // Arm the reminder, then let the session finish.
+  // Arm the reminder: armed status pill must immediately show up on main UI.
   armOf('turnend-alert-arm').props.onChange({ target: { checked: true } })
   await host.flush()
   check('arm is reflected immediately', armOf('turnend-alert-arm').props.checked, true)
+  check('armed status pill renders in overlay', byRole(runtime.tree, 'turnend-armed-pill') !== undefined, true)
   check('no sound before the turn ends', host.audioLog.length, 0)
 
-  host.audioLog.length = 0
-  running.clear()
-  runtime.update(runtimeProps())
+  // 1-click cancel from the armed pill disarms cleanly.
+  byRole(runtime.tree, 'turnend-armed-cancel').props.onClick()
   await host.flush()
-  check('one chime when the turn finishes', host.audioLog.length, 2)
-  check('the arm disarms itself after firing', armOf('turnend-alert-arm').props.checked, false)
-  check('no repeat timer when repeat is off', host.timers.size, 0)
+  check('armed pill cancel disarms alert', armOf('turnend-alert-arm').props.checked, false)
+  check('overlay clears after cancelling armed pill', runtime.tree, null)
 
-  // Re-arm with repeat on, and confirm it keeps ringing on the interval.
-  host.audioLog.length = 0
+  // Re-arm alarm (repeating every 15s) and verify multi-session all-idle guard:
+  // finishing only s2 while s1 is still running MUST NOT trigger prematurely.
   armOf('turnend-alert-arm').props.onChange({ target: { checked: true } })
   await host.flush()
-  armOf('turnend-alert-repeat').props.onChange({ target: { checked: true } })
+  host.audioLog.length = 0
+  running.delete('s2')
+  runtime.update(runtimeProps())
   await host.flush()
-  running.add('s2')
+  check('partial session finish does not fire alarm while another runs', host.audioLog.length, 0)
+  check('alert stays armed while s1 still runs', armOf('turnend-alert-arm').props.checked, true)
+
+  // Once s1 also finishes, all running sessions are idle -> alarm fires & popup opens.
+  running.clear()
+  runtime.update(runtimeProps())
+  await host.flush()
+  check('immediate chime when all running sessions finish', host.audioLog.length, 2)
+  check('the arm disarms itself after firing', armOf('turnend-alert-arm').props.checked, false)
+  check('alarm popup dialog renders', byRole(runtime.tree, 'turnend-alarm-dialog') !== undefined, true)
+  check('settings also offers inline stop button', byRole(panel.tree, 'turnend-settings-stop-alarm') !== undefined, true)
+
+  const repeatTimer = [...host.timers.values()].find(t => t.ms === 15_000)
+  check('a repeat timer is scheduled', repeatTimer !== undefined, true)
+  check('repeat interval follows default 15s setting', repeatTimer?.ms, 15_000)
+  const before = host.audioLog.length
+  repeatTimer.fn()
+  await host.flush()
+  check('repeat keeps sounding', host.audioLog.length > before, true)
+  check('alarm popup shows updated ring count (2)', textOf(byRole(runtime.tree, 'turnend-alarm-dialog')).includes('第 2 次'), true)
+
+  // Clicking the alarm popup Stop button immediately silences & hides popup.
+  byRole(runtime.tree, 'turnend-alarm-stop').props.onClick()
+  await host.flush()
+  check('clicking alarm stop clears repeat timer', [...host.timers.values()].filter(t => t.ms === 15_000).length, 0)
+  check('alarm popup disappears after clicking stop', runtime.tree, null)
+
+  // Single-chime mode (repeat unchecked): rings once, shows dismissible popup, zero repeat timers.
+  host.audioLog.length = 0
+  armOf('turnend-alert-repeat').props.onChange({ target: { checked: false } })
+  armOf('turnend-alert-arm').props.onChange({ target: { checked: true } })
+  await host.flush()
+  running.add('s3')
   runtime.update(runtimeProps())
   await host.flush()
   running.clear()
   runtime.update(runtimeProps())
   await host.flush()
-  check('immediate chime on finish', host.audioLog.length, 2)
-  const repeatTimer = [...host.timers.values()][0]
-  check('a repeat timer is scheduled', repeatTimer !== undefined, true)
-  check('repeat interval follows the setting', repeatTimer?.ms, 30_000)
-  const before = host.audioLog.length
-  repeatTimer.fn()
-  check('repeat keeps sounding', host.audioLog.length > before, true)
+  check('single chime plays once', host.audioLog.length, 2)
+  check('no repeat timer when repeat is off', [...host.timers.values()].filter(t => t.ms >= 3000).length, 0)
+  check('single chime still shows dismissible popup', byRole(runtime.tree, 'turnend-alarm-dialog') !== undefined, true)
+  byRole(runtime.tree, 'turnend-alarm-stop').props.onClick()
+  await host.flush()
+  check('single chime popup closes on click', runtime.tree, null)
+
+  // Auto-shutdown flow: arm -> run -> all-idle -> countdown popup -> one-click cancel POST.
+  host.fetchLog.length = 0
+  armOf('turnend-shutdown-arm').props.onChange({ target: { checked: true } })
+  await host.flush()
+  check('armed pill flags danger when shutdown is armed', byRole(runtime.tree, 'turnend-armed-pill').props['data-danger'], 'true')
+  running.add('s4')
+  runtime.update(runtimeProps())
+  await host.flush()
+  running.clear()
+  runtime.update(runtimeProps())
+  await host.flush()
+  check('shutdown arm disarms after firing', armOf('turnend-shutdown-arm').props.checked, false)
+  check('POST powertoys/shutdown called once', host.fetchLog.filter(f => f.init?.method === 'POST').length, 1)
+  check('shutdown countdown dialog renders', byRole(runtime.tree, 'turnend-shutdown-dialog') !== undefined, true)
+  check('settings shows inline cancel shutdown button', byRole(panel.tree, 'turnend-settings-cancel-shutdown') !== undefined, true)
+
+  byRole(runtime.tree, 'turnend-shutdown-cancel').props.onClick()
+  await host.flush()
+  const cancelPosts = host.fetchLog.filter(f => f.init?.method === 'POST' && JSON.parse(f.init.body).cancel === true)
+  check('one-click cancel posts { cancel: true }', cancelPosts.length, 1)
+  check('shutdown countdown dialog closes after cancel', byRole(runtime.tree, 'turnend-shutdown-dialog'), undefined)
+  check('notice confirms shutdown cancelled', textOf(byRole(panel.tree, 'turnend-notice')).includes('已取消自动关机'), true)
+
   runtime.unmount()
+  panel.unmount()
+}
+
+// 7c. Dry-run response honesty & page-reload shutdown re-hydration
+{
+  const dryHost = loadPlugin({}, {
+    fetchHandler: async (url, init) => {
+      if (!init || (init.method ?? 'GET').toUpperCase() === 'GET') {
+        return { ok: true, status: 200, json: async () => ({ platform: 'win32', supported: true, scheduled: null }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dryRun: true,
+          disabled: true,
+          delaySeconds: 60,
+          argv: ['/s', '/t', '60', '/c', 'DSH PowerToys'],
+          scheduled: null,
+          message: 'DSH_POWERTOYS_NO_SHUTDOWN is set; nothing was run.',
+        }),
+      }
+    },
+  })
+  const dryPanel = dryHost.mount(dryHost.byId['powertoys'].component, { close() {} })
+  const running = new Set(['d1'])
+  const props = () => ({
+    useSessionStatus: selector => selector(new Map([...running].map(id => [id, { running: true }]))),
+  })
+  const dryRuntime = dryHost.mount(dryHost.byId['powertoys:turnend'].component, props())
+  await dryHost.flush()
+  find(dryPanel.tree, n => n.props?.['data-role'] === 'turnend-shutdown-arm')[0].props.onChange({ target: { checked: true } })
+  await dryHost.flush()
+  running.clear()
+  dryRuntime.update(props())
+  await dryHost.flush()
+  check('dry-run renders honest dryrun dialog instead of fake countdown',
+    find(dryRuntime.tree, n => n.props?.['data-role'] === 'turnend-dryrun-dialog').length, 1)
+  check('dry-run does not render real shutdown countdown',
+    find(dryRuntime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-dialog').length, 0)
+  find(dryRuntime.tree, n => n.props?.['data-role'] === 'turnend-dryrun-dismiss')[0].props.onClick()
+  await dryHost.flush()
+  check('dry-run dialog dismisses cleanly', dryRuntime.tree, null)
+  dryRuntime.unmount()
+  dryPanel.unmount()
+
+  // Re-hydration on mount when host already has a pending shutdown.
+  const hydrateHost = loadPlugin({}, {
+    fetchHandler: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        platform: 'win32',
+        supported: true,
+        scheduled: { at: Date.now() + 45_000, delaySeconds: 60 },
+      }),
+    }),
+  })
+  const hydrateRuntime = hydrateHost.mount(hydrateHost.byId['powertoys:turnend'].component, {
+    useSessionStatus: selector => selector(new Map()),
+  })
+  await hydrateHost.flush()
+  check('re-hydrates pending host shutdown countdown on mount',
+    find(hydrateRuntime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-dialog').length, 1)
+  hydrateRuntime.unmount()
 }
 
 /* ==================================================================== */
