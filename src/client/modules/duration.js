@@ -1,0 +1,277 @@
+/**
+ * Module ④: Honest AI working duration badge and breakdown popover (`duration`).
+ */
+import { React, useEffect, useMemo, useRef, useState } from '../react.js'
+import { PANEL_ID } from '../constants.js'
+import { precise, span } from '../format.js'
+import { useFeatureEnabled } from '../stores/config.js'
+
+/* ---------------- ② duration badge (unchanged contract) ---------------- */
+
+/**
+ * Fallback fold over the loaded chat nodes, used only until the host
+ * projection arrives.
+ * @param nodes - loaded chat nodes of the current Session.
+ * @returns figures shaped like the projection's view.
+ */
+function foldNodes(nodes) {
+  let llmMs = 0
+  let toolMs = 0
+  let askMs = 0
+  let asks = 0
+  let toolCalls = 0
+  let steps = 0
+  const tools = {}
+  const turns = new Set()
+  for (const node of nodes) {
+    if (node === null || typeof node !== 'object') continue
+    if (node.kind === 'tool-result') {
+      if (node.callTime === null || node.callTime === undefined) continue
+      const ms = Math.max(0, node.time - node.callTime)
+      toolCalls += 1
+      const name = node.name || node.call?.name || '(unnamed)'
+      if (name === 'ask_user_question') {
+        askMs += ms
+        asks += 1
+        continue
+      }
+      toolMs += ms
+      const row = tools[name] ?? { calls: 0, ms: 0, maxMs: 0, errors: 0 }
+      tools[name] = {
+        calls: row.calls + 1,
+        ms: row.ms + ms,
+        maxMs: Math.max(row.maxMs, ms),
+        errors: row.errors + (node.isError === true ? 1 : 0),
+      }
+      continue
+    }
+    if (node.kind !== 'assistant') continue
+    steps += 1
+    if (typeof node.turn === 'number') turns.add(node.turn)
+    const timing = node.timing
+    if (timing === undefined || timing === null) continue
+    if (timing.stepStartTime !== null && timing.stepStartTime !== undefined) {
+      llmMs += Math.max(0, timing.completedTime - timing.stepStartTime)
+    }
+  }
+  // The window carries no step/end event, so a closed step is recovered as
+  // its model span plus the tool spans (and question waits excluded from
+  // aiWorkingMs, matching the host projection).
+  const aiWorkingMs = llmMs + toolMs
+  const busyMs = aiWorkingMs + askMs
+  return {
+    aiWorkingMs,
+    busyMs,
+    llmMs,
+    toolMs,
+    askMs,
+    asks,
+    toolCalls,
+    steps,
+    turns: turns.size,
+    tools,
+    approvals: 0,
+    approvalMs: 0,
+    approvalByTool: {},
+    openStep: null,
+  }
+}
+
+export function PowerToysBadge({ useProjection, useChat }) {
+  const enabled = useFeatureEnabled('duration')
+  const stats = useProjection('powertoysStats')
+  const nodes = useChat(s => s.legacy.nodes)
+  const fallback = useMemo(
+    () => enabled && (stats === undefined || stats === null) && nodes !== undefined
+      ? foldNodes(nodes.values())
+      : null,
+    [enabled, stats, nodes],
+  )
+  const source = stats ?? fallback
+  const openStep = source?.openStep ?? null
+
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!enabled || openStep === null) return undefined
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [enabled, openStep === null ? null : openStep.start])
+
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef(null)
+  const panelRef = useRef(null)
+  const [pos, setPos] = useState(null)
+
+  const liveStepMs = openStep === null ? 0 : Math.max(0, now - openStep.start)
+  const workingMs = (source?.aiWorkingMs ?? 0) + liveStepMs
+
+  useEffect(() => {
+    if (!enabled && open) setOpen(false)
+  }, [enabled, open])
+
+  useEffect(() => {
+    if (!enabled || !open) return undefined
+    const place = () => {
+      const anchor = anchorRef.current
+      const panel = panelRef.current
+      if (anchor === null || panel === null) return
+      const box = anchor.getBoundingClientRect()
+      const width = panel.offsetWidth
+      const height = panel.offsetHeight
+      const left = Math.min(Math.max(8, box.right - width), window.innerWidth - width - 8)
+      const below = box.bottom + 8
+      const top = below + height > window.innerHeight - 8
+        ? Math.max(8, box.top - height - 8)
+        : below
+      setPos({ left, top })
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [enabled, open])
+
+  useEffect(() => {
+    if (!enabled || !open) return undefined
+    const onDown = event => {
+      const inPanel = panelRef.current?.contains(event.target) === true
+      const inAnchor = anchorRef.current?.contains(event.target) === true
+      if (!inPanel && !inAnchor) setOpen(false)
+    }
+    const onKey = event => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [enabled, open])
+
+  const tools = useMemo(() => {
+    const approvalByTool = source?.approvalByTool ?? {}
+    const rows = Object.entries(source?.tools ?? {}).map(([tool, value]) => {
+      const waitMs = approvalByTool[tool]?.ms ?? 0
+      return {
+        tool,
+        calls: value.calls ?? 0,
+        rawMs: value.ms ?? 0,
+        waitMs,
+        execMs: Math.max(0, (value.ms ?? 0) - waitMs),
+      }
+    })
+    rows.sort((a, b) => (b.execMs - a.execMs) || (b.calls - a.calls))
+    return rows
+  }, [source?.tools, source?.approvalByTool])
+
+  const toolCallsShown = useMemo(
+    () => tools.reduce((sum, item) => sum + item.calls, 0),
+    [tools],
+  )
+
+  if (!enabled) return null
+
+  if (source === undefined || source === null) {
+    // Neither the projection nor the window fold has data yet. Show a
+    // placeholder instead of vanishing, so a missing number is visible.
+    return React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-badge',
+      'data-live': 'false',
+      title: '会话耗时：正在读取…',
+      disabled: true,
+    },
+      React.createElement('span', { className: 'dsh-powertoys-dot' }),
+      React.createElement('span', null, '—'),
+    )
+  }
+
+  const badge = React.createElement('button', {
+    ref: anchorRef,
+    type: 'button',
+    className: 'dsh-powertoys-badge',
+    'data-live': openStep === null ? 'false' : 'true',
+    title: '本会话 AI 实际工作时长（不含等待你审批和回答的时间）',
+    'aria-expanded': open,
+    'aria-controls': open ? PANEL_ID : undefined,
+    onClick: () => setOpen(value => !value),
+  },
+    React.createElement('span', { className: 'dsh-powertoys-dot' }),
+    React.createElement('span', null, span(workingMs)),
+  )
+
+  if (!open) return badge
+
+  const approvalMs = source.approvalMs ?? 0
+  const askMs = source.askMs ?? 0
+  const toolMs = source.toolMs ?? 0
+  const modelMs = source.llmMs ?? 0
+
+  const row = (label, ms, hint) => [
+    React.createElement('dt', { key: `l:${label}`, title: hint }, label),
+    React.createElement('dd', { key: `v:${label}`, 'data-zero': ms === 0 ? 'true' : 'false' }, precise(ms)),
+  ]
+
+  const panel = React.createElement('div', {
+    ref: panelRef,
+    id: PANEL_ID,
+    className: 'dsh-powertoys-panel',
+    role: 'dialog',
+    'aria-label': '会话耗时分解',
+    style: pos === null ? { right: 26, top: 56 } : { left: pos.left, top: pos.top },
+  },
+    React.createElement('div', { className: 'dsh-powertoys-title' },
+      React.createElement('span', null, 'AI 工作时长'),
+      React.createElement('small', null, `${source.turns ?? 0} 轮 · ${source.steps ?? 0} 步`),
+    ),
+    React.createElement('div', { className: 'dsh-powertoys-hero' },
+      React.createElement('b', null, precise(workingMs)),
+      React.createElement('span', null,
+        openStep === null
+          ? '已结束的全部步骤之和，不含等待你审批和回答的时间'
+          : '进行中：已计入当前步骤'),
+    ),
+    React.createElement('dl', { className: 'dsh-powertoys-rows' },
+      [
+        row('模型输出', modelMs, 'step/start → assistant/message'),
+        row('工具执行', toolMs, 'tool/call → tool/result，已减去审批和提问等待'),
+        row('等待你审批', approvalMs, 'approval/asked → approval/decided'),
+        askMs > 0 ? row('等待你回答', askMs, 'ask_user_question 的 tool/call → tool/result') : null,
+        row('步骤总跨度', source.busyMs ?? 0, 'step/start → step/end，含等待'),
+      ].filter(part => part !== null).flat(),
+    ),
+    (approvalMs > 0 || askMs > 0)
+      ? React.createElement('div', { className: 'dsh-powertoys-wait' },
+        `其中 ${precise(approvalMs + askMs)} 是在等你（审批 ${precise(approvalMs)} + 回答 ${precise(askMs)}），已从「工具执行」和「AI 工作时长」里扣除。`)
+      : null,
+    tools.length > 0
+      ? React.createElement('div', null,
+        React.createElement('div', { className: 'dsh-powertoys-sec' }, `工具明细 · ${toolCallsShown} 次`),
+        React.createElement('div', { className: 'dsh-powertoys-tools' },
+          React.createElement('span', { className: 'n', style: { opacity: .5 } }, '名称'),
+          React.createElement('span', { className: 'c' }, '次数'),
+          React.createElement('span', { className: 't', style: { opacity: .5 } }, '总耗时'),
+          ...tools.slice(0, 14).flatMap(({ tool, calls, rawMs, waitMs, execMs }) => [
+            React.createElement('span', {
+              key: `n:${tool}`,
+              className: 'n',
+              title: waitMs > 0
+                ? `${tool}（原始 ${precise(rawMs)}，已扣审批 ${precise(waitMs)}）`
+                : tool,
+            }, tool),
+            React.createElement('span', { key: `c:${tool}`, className: 'c' }, String(calls)),
+            React.createElement('span', { key: `t:${tool}`, className: 't' }, precise(execMs)),
+          ]),
+        ),
+      )
+      : null,
+    React.createElement('div', { className: 'dsh-powertoys-note' },
+      '数字来自宿主对会话日志的整体折叠，翻页、刷新都不改变它。'
+      + '各工具耗时已扣除审批等待。'),
+  )
+
+  return React.createElement(React.Fragment, null, badge, panel)
+}

@@ -8,10 +8,7 @@
  *
  * Usage: node test/shutdown-route.mjs
  */
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { apply, registerShutdownRoute } from '../lib/index.js'
 
 let failures = 0
 function check(label, actual, expected) {
@@ -20,24 +17,11 @@ function check(label, actual, expected) {
   console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label}: ${JSON.stringify(actual)}${ok ? '' : ` (expected ${JSON.stringify(expected)})`}`)
 }
 
-/* ---- load the host half, intercepting `spawn` ---- */
-
-const dir = mkdtempSync(join(tmpdir(), 'powertoys-shutdown-'))
-const realIndex = 'D:/workspace/dsh-workbench/lib/index.js'
-const source = (await import('node:fs')).readFileSync(realIndex, 'utf8')
-
-// Rewrite the one import so the module under test gets our fake spawn. This
-// keeps the production file unmodified while still running its real code.
-const patched = source.replace(
-  "import { spawn } from 'node:child_process'",
-  'const spawn = globalThis.__fakeSpawn',
-)
-const patchedPath = join(dir, 'index.patched.mjs')
-writeFileSync(patchedPath, patched)
+/* ---- load the host half with injected fake `spawn` ---- */
 
 const spawnCalls = []
 let spawnExit = 0
-globalThis.__fakeSpawn = (command, args) => {
+const fakeSpawn = (command, args) => {
   spawnCalls.push({ command, args })
   const listeners = {}
   const child = {
@@ -50,13 +34,27 @@ globalThis.__fakeSpawn = (command, args) => {
   return child
 }
 
-const module = await import(pathToFileURL(patchedPath).href)
+/* ---- verify `apply` wires both projection and shutdown route ---- */
 
-/* ---- capture the registered route ---- */
+let projectionRegistered = false
+let applyRoute = null
+await apply({
+  sessionProjections: { register: async () => { projectionRegistered = true } },
+  inject(services, fn) {
+    fn({
+      connection: { requestRejection: () => undefined },
+      webServer: { register(candidate) { applyRoute = candidate; return () => {} } },
+      effect(fn2) { fn2(); return () => {} },
+    })
+  },
+})
+check('apply registers projection', projectionRegistered, true)
+check('apply registers shutdown route', applyRoute?.path, '/powertoys/shutdown')
+
+/* ---- capture the route with injected fake spawn ---- */
 
 let route = null
 const ctx = {
-  sessionProjections: { register: async () => {} },
   inject(services, fn) {
     fn({
       connection: { requestRejection: () => undefined },
@@ -70,7 +68,7 @@ const ctx = {
     })
   },
 }
-await module.apply(ctx)
+registerShutdownRoute(ctx, { spawn: fakeSpawn })
 
 check('route registered', route !== null, true)
 check('route is an exact path', route.kind, 'exact')
@@ -250,8 +248,6 @@ if (process.platform !== 'win32') {
   check('a failing shutdown binary is reported as 500', failed.status, 500)
   spawnExit = 0
 }
-
-rmSync(dir, { recursive: true, force: true })
 
 console.log('')
 console.log(failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`)

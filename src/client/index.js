@@ -1,0 +1,125 @@
+/**
+ * Client plugin assembly: registers slots, overlays, settings, and shortcuts.
+ */
+import {
+  ALERT_ID,
+  BADGE_ID,
+  EXPLORER_ID,
+  FIND_BAR_ID,
+  FIND_ID,
+  RELOAD_ID,
+  TURNEND_ID,
+} from './constants.js'
+import { ensureStyle } from './styles.js'
+import { isFeatureEnabled } from './stores/config.js'
+import { ExplorerButton } from './modules/explorer.js'
+import { ReloadButton } from './modules/reload.js'
+import { FindBar, FindButton, openFindBar, scope_onKeydown } from './modules/find.js'
+import { PowerToysBadge } from './modules/duration.js'
+import { AlertRuntime } from './modules/alert.js'
+import { TurnEndRuntime } from './modules/turn-end.js'
+import { PowerToysSettings } from './settings.js'
+
+/**
+ * @param ctx - client root context.
+ */
+export function apply(ctx) {
+  ensureStyle()
+  ctx.slots.inject('conversation.session.header.utilities', function* () {
+    // A fresh id per entry adds a cell beside the shipped utilities rather
+    // than replacing one. Ascending order puts explorer left of the badge.
+    yield ctx.slots.register(
+      { name: 'conversation.session.header.utilities', id: EXPLORER_ID, order: 50 },
+      ExplorerButton,
+    )
+    yield ctx.slots.register(
+      { name: 'conversation.session.header.utilities', id: BADGE_ID, order: 60 },
+      PowerToysBadge,
+    )
+    yield ctx.slots.register(
+      { name: 'conversation.session.header.utilities', id: FIND_ID, order: 70 },
+      FindButton,
+    )
+    // Last in the row, so it reads as "and one more thing" rather than
+    // competing with the three feature buttons.
+    yield ctx.slots.register(
+      { name: 'conversation.session.header.utilities', id: RELOAD_ID, order: 80 },
+      ReloadButton,
+    )
+  })
+  // Two overlay entries in ONE activation: `slots.inject` is a one-shot
+  // activation per slot, so two separate calls would race for the same slot
+  // instead of adding a second cell to it.
+  ctx.slots.inject('shell.overlay', function* () {
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: FIND_BAR_ID },
+      FindBar,
+    )
+    // Renders nothing; its job is to keep the alert timer alive frame-wide
+    // rather than inside one session view.
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: ALERT_ID },
+      AlertRuntime,
+    )
+    // Same reason, different trigger: this one watches every Session's
+    // running flag so a turn ending anywhere rings the reminder.
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: TURNEND_ID },
+      TurnEndRuntime,
+    )
+  })
+
+  ctx.slots.inject('settings.section', () => ctx.slots.register(
+    { name: 'settings.section', id: 'powertoys', order: 88, label: () => 'DSH PowerToys' },
+    PowerToysSettings,
+  ))
+
+  // A rebindable command instead of a raw DOM listener, so the combination
+  // shows up in Settings → Shortcuts and is the user's to change.
+  //
+  // The binding MUST avoid everything already claimed, and it must avoid it
+  // on EVERY runtime/platform profile, not just this one: `register()`
+  // walks all six combinations and THROWS on an overlapping default. Taken
+  // already: `deja.search-session` (desktop primary+KeyF),
+  // `session.fork` (web primary+shift+KeyF), `session.new` (web primary+alt+
+  // KeyN). Three modifiers is the one shape that is both web-admissible
+  // (>=3 modifiers on macOS/Windows) and unclaimed.
+  //
+  // `web:linux` is omitted on purpose: the Web allowlist there admits only
+  // three exact combinations, so any other default would throw.
+  //
+  // Even so, the call is guarded: a throw here used to take down
+  // `dsh-client-ui-workspace` and blank the whole UI, because registration
+  // runs inside that plugin's fiber. A refused shortcut must cost the
+  // shortcut, nothing more.
+  ctx.inject(['shortcuts'], scope => {
+    try {
+      scope.effect(() => scope.shortcuts.register({
+        id: 'powertoys.find',
+        label: () => '在会话中查找',
+        aliases: ['find in conversation', 'search conversation'],
+        defaults: {
+          'desktop:windows': { code: 'KeyF', modifiers: ['primary', 'alt', 'shift'] },
+          'desktop:macos': { code: 'KeyF', modifiers: ['primary', 'alt', 'shift'] },
+          'desktop:linux': { code: 'KeyF', modifiers: ['primary', 'alt', 'shift'] },
+          'web:windows': { code: 'KeyF', modifiers: ['primary', 'alt', 'shift'] },
+          'web:macos': { code: 'KeyF', modifiers: ['primary', 'alt', 'shift'] },
+        },
+        regions: ['page', 'editable'],
+        modals: [],
+        resolve: () => (isFeatureEnabled('find')
+          ? { status: 'handled', run() { openFindBar() } }
+          : { status: 'unhandled' }),
+      }), 'powertoys: find shortcut')
+    } catch (error) {
+      console.warn('[powertoys] find shortcut refused; the header button and Ctrl+Shift+F still work:', error)
+    }
+  })
+
+  // Belt and braces: a document-level listener for Ctrl/Cmd+Shift+F. It
+  // needs no registration, so the feature survives a refused shortcut, a
+  // web:linux profile, or a future collision with another plugin. Capture
+  // phase so it runs before the shell's own handlers, and stopPropagation
+  // so the same gesture cannot also reach the command registry.
+  scope_onKeydown(ctx)
+}

@@ -32,6 +32,10 @@
     "node": ">=20"
   },
   "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "build:check": "node scripts/build-client.mjs --check",
+    "prepack": "npm run build:check",
+    "test": "node test/client-build.mjs && node test/client-registration.mjs && node test/client-render.mjs && node test/ask-fold.mjs && node test/verify.mjs && node test/shutdown-route.mjs",
     "preview": "node scripts/build-preview.mjs"
   },
   "dsh": {

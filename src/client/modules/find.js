@@ -1,0 +1,516 @@
+/**
+ * Module ③: In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
+ */
+import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT } from '../constants.js'
+import { SearchIcon } from '../icons.js'
+import { isFeatureEnabled, useFeatureEnabled } from '../stores/config.js'
+
+/* ---------------- in-conversation find ---------------- */
+
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'svg'])
+
+/**
+ * The chat's own scrollport, used for SCROLLING only.
+ *
+ * It is NOT a valid search root: the composer seat is a sibling of the chat
+ * column inside this same scroll body, so walking its text also matches
+ * whatever the user is currently typing (measured: 1 of 23 hits landed in
+ * the composer). Search uses {@link findChatColumn} instead.
+ * @returns the scrollable chat container, or null.
+ */
+function findScroller() {
+  const column = document.querySelector('[data-chat-flow]')
+  if (column === null) return null
+  let el = column.parentElement
+  while (el !== null && el !== document.documentElement) {
+    const style = getComputedStyle(el)
+    if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 8) {
+      return el
+    }
+    el = el.parentElement
+  }
+  return null
+}
+
+/**
+ * The chat column itself — the only element whose text is conversation
+ * content. The composer, the sidebar and the shell chrome are all outside it.
+ * @returns the chat column, or null while no conversation is mounted.
+ */
+function findChatColumn() {
+  return document.querySelector('[data-chat-flow]:not([data-step-process-content])')
+    ?? document.querySelector('[data-chat-flow]')
+}
+
+/**
+ * Whether a text node is actually visible to the reader.
+ *
+ * `getClientRects()` is NOT enough: a collapsed reasoning block clips its
+ * body with an ancestor's overflow/max-height, and the text still reports
+ * two client rects. Measured on a real collapsed think row:
+ * `rects: 2, height: 17, checkVisibility: false`. Searching that text made
+ * the counter promise hits the reader could never see, and navigation then
+ * "did nothing" for several presses.
+ *
+ * `checkVisibility` is the authority when present; the rect check stays as
+ * the fallback for older engines.
+ * @param node - candidate text node.
+ * @returns whether at least part of it is rendered and visible.
+ */
+function isVisibleText(node) {
+  const parent = node.parentElement
+  if (parent === null) return false
+  if (typeof parent.checkVisibility === 'function') {
+    if (!parent.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) return false
+  }
+  const range = document.createRange()
+  range.selectNodeContents(node)
+  const rects = range.getClientRects()
+  for (const rect of rects) {
+    if (rect.height > 0 && rect.width > 0) return true
+  }
+  return false
+}
+
+/**
+ * Collect every painted match of `query` inside `root`, in document order.
+ * @param root - scope element.
+ * @param query - literal needle (case-insensitive).
+ * @param limit - hard cap so a one-letter query cannot freeze the tab.
+ * @returns ranges, ready for the CSS Custom Highlight API.
+ */
+function collectRanges(root, query, limit) {
+  const ranges = []
+  if (root === null || query === '') return ranges
+  const needle = query.toLowerCase()
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement
+      if (parent === null) return NodeFilter.FILTER_REJECT
+      if (SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT
+      if (parent.closest('.dsh-powertoys-bar') !== null) return NodeFilter.FILTER_REJECT
+      if ((node.nodeValue ?? '').trim() === '') return NodeFilter.FILTER_REJECT
+      return NodeFilter.FILTER_ACCEPT
+    },
+  })
+  let node = walker.nextNode()
+  while (node !== null && ranges.length < limit) {
+    const haystack = (node.nodeValue ?? '').toLowerCase()
+    if (haystack.includes(needle) && isVisibleText(node)) {
+      let from = haystack.indexOf(needle)
+      while (from !== -1 && ranges.length < limit) {
+        const range = document.createRange()
+        range.setStart(node, from)
+        range.setEnd(node, from + needle.length)
+        ranges.push(range)
+        from = haystack.indexOf(needle, from + needle.length)
+      }
+    }
+    node = walker.nextNode()
+  }
+  return ranges
+}
+
+/**
+ * Painter for the matches; `current` also gets its own later-registered
+ * highlight so it can be styled differently.
+ *
+ * The API is read off `window` explicitly, never as a bare `CSS`: inside the
+ * plugin module scope a bare `CSS` resolves to something other than the
+ * `window.CSS` namespace (verified — `CSS.highlights` read as undefined there
+ * while `window.CSS.highlights` worked in the same document).
+ * @param ranges - match ranges in document order.
+ * @param current - index of the focused match.
+ * @returns whether the runtime can paint at all.
+ */
+function paint(ranges, current) {
+  const api = typeof window !== 'undefined' ? window.CSS : undefined
+  const HighlightCtor = typeof window !== 'undefined' ? window.Highlight : undefined
+  if (api === undefined || api === null || api.highlights === undefined || typeof HighlightCtor !== 'function') {
+    return false
+  }
+  if (ranges.length === 0) {
+    api.highlights.delete(HIGHLIGHT_ALL)
+    api.highlights.delete(HIGHLIGHT_CURRENT)
+    return true
+  }
+  // A runtime can expose the API and still refuse a range (a detached node
+  // between re-renders). Paint is decoration: swallowing that keeps the
+  // counter and navigation working instead of blanking the bar.
+  try {
+    api.highlights.set(HIGHLIGHT_ALL, new HighlightCtor(...ranges))
+    const one = ranges[current]
+    if (one === undefined) api.highlights.delete(HIGHLIGHT_CURRENT)
+    else api.highlights.set(HIGHLIGHT_CURRENT, new HighlightCtor(one))
+  } catch {
+    return false
+  }
+  return true
+}
+
+/** Nearest scrollable ancestor of `node` that is not `stopAt`. */
+function innerScroller(node, stopAt) {
+  let el = node instanceof Element ? node : node?.parentElement ?? null
+  while (el !== null && el !== stopAt && el !== document.documentElement) {
+    const style = getComputedStyle(el)
+    if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 4) {
+      return el
+    }
+    el = el.parentElement
+  }
+  return null
+}
+
+/**
+ * Centre `range` inside one scrollport.
+ * @param scroller - the scrollport to move.
+ * @param range - match to centre.
+ * @param smooth - animate.
+ */
+function centreIn(scroller, range, smooth) {
+  const rect = range.getBoundingClientRect()
+  const box = scroller.getBoundingClientRect()
+  if (rect.height === 0 && rect.width === 0) return
+  // Release the app's follow pin. Its reading policy only needs the gesture
+  // to have happened; `deltaY: 0` carries no scrolling of its own.
+  scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true }))
+  const desired = scroller.scrollTop + (rect.top - box.top) - (box.height - rect.height) / 2
+  const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+  const clamped = Math.max(0, Math.min(desired, max))
+  if (smooth) scroller.scrollTo({ top: clamped, behavior: 'smooth' })
+  else scroller.scrollTop = clamped
+}
+
+/**
+ * Bring one range into view, handling BOTH scrollports it can sit in.
+ *
+ * The chat has its own scrollport, and a match can also be buried inside a
+ * nested one — a Markdown table gets `overflow: auto` and its own scroll
+ * box, so centring the chat alone leaves the hit clipped inside the table.
+ * Innermost first, then the chat, because moving the inner box changes what
+ * the outer measurement should centre on.
+ *
+ * A bare `scrollTop` write does not survive a frame in this shell: the chat
+ * restores its pinned position unless its reading policy saw a reader
+ * gesture. `centreIn` dispatches one before writing.
+ *
+ * `scrollIntoView` is not used: it walks every scrollable ancestor and the
+ * shell nests several, so it would drag the outer panel along.
+ *
+ * @param container - the chat scrollport.
+ * @param range - the match to reveal.
+ * @param smooth - animate (pointer navigation animates; a re-scan
+ * correction does not).
+ * @returns whether the chat scrollport was repositioned.
+ */
+function reveal(container, range, smooth) {
+  if (container === null || range === null) return false
+  const inner = innerScroller(range.startContainer, container)
+  if (inner !== null) centreIn(inner, range, smooth)
+  centreIn(container, range, smooth)
+  return true
+}
+
+export function FindBar() {
+  const enabled = useFeatureEnabled('find')
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
+  const [count, setCount] = useState(0)
+  const [wholePage, setWholePage] = useState(false)
+  const [paintable, setPaintable] = useState(true)
+  const [revision, setRevision] = useState(0)
+  // Bumped only by an explicit navigation (step, new query, opening a bar
+  // with a seed). Scrolling is driven by this counter alone, so a re-scan
+  // caused by the reader's own scrolling cannot pull the view back.
+  const [navigation, setNavigation] = useState(0)
+  const inputRef = useRef(null)
+  const rangesRef = useRef([])
+
+  // The shortcut and the header button both publish this event; a seed
+  // carries the text the user already had selected, so opening the bar over
+  // a highlighted phrase searches for it immediately.
+  useEffect(() => {
+    if (!enabled) return undefined
+    const onOpen = event => {
+      if (!isFeatureEnabled('find')) return
+      const seed = typeof event.detail?.seed === 'string' ? event.detail.seed : ''
+      setOpen(true)
+      if (seed !== '') {
+        setQuery(seed)
+        setIndex(0)
+      }
+      // Opening is a navigation: centre the first (or seeded) hit once.
+      setNavigation(value => value + 1)
+    }
+    window.addEventListener(FIND_OPEN_EVENT, onOpen)
+    return () => window.removeEventListener(FIND_OPEN_EVENT, onOpen)
+  }, [enabled])
+
+  // Toggling the find module off closes the bar immediately and clears
+  // any painted CSS Custom Highlights without requiring a reload.
+  useEffect(() => {
+    if (enabled) return
+    if (open) setOpen(false)
+    rangesRef.current = []
+    paint([], 0)
+  }, [enabled, open])
+
+  useEffect(() => {
+    if (!enabled || !open) return undefined
+    const el = inputRef.current
+    if (el !== null) {
+      el.focus()
+      el.select()
+    }
+    return undefined
+  }, [enabled, open])
+
+  // Re-collect whenever the flow mutates (a streaming reply, a new turn) so
+  // the count never describes a stale DOM. Debounced: a token stream fires
+  // mutations far faster than anyone can read a counter.
+  useEffect(() => {
+    if (!enabled || !open) return undefined
+    let timer
+    const observer = new MutationObserver(() => {
+      clearTimeout(timer)
+      timer = setTimeout(() => setRevision(value => value + 1), 220)
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [enabled, open])
+
+  // Collect, paint, and reveal in ONE effect.
+  //
+  // Splitting them (collect on [query, revision], reveal on [index]) breaks
+  // as soon as the flow mutates: scrolling itself lazy-loads more history,
+  // which changes the match list while `index` stays put, so the reveal
+  // would run against the previous array and leave the focused hit
+  // thousands of pixels off screen (measured: -2576 px).
+  useEffect(() => {
+    if (!enabled || !open) {
+      rangesRef.current = []
+      paint([], 0)
+      return
+    }
+    // Search scope is the CHAT COLUMN, never its scroll body: the composer
+    // lives in the same scroll body, so using it matched the user's draft.
+    const root = wholePage ? document.body : (findChatColumn() ?? document.body)
+    const ranges = collectRanges(root, query, 2000)
+    rangesRef.current = ranges
+    setCount(ranges.length)
+    const next = ranges.length === 0 ? 0 : Math.min(index, ranges.length - 1)
+    if (next !== index) {
+      setIndex(next)
+      return
+    }
+    setPaintable(paint(ranges, next))
+    // Deliberately NO reveal here. `revision` bumps on every DOM mutation —
+    // including the paging that scrolling itself triggers — so revealing on
+    // it re-centres the hit continuously and the reader cannot scroll away.
+    // Only `navigation` (an explicit step, a new query, or the bar opening)
+    // is allowed to move the viewport.
+  }, [enabled, open, query, wholePage, revision, index])
+
+  const close = useCallback(() => {
+    setOpen(false)
+    paint([], 0)
+    rangesRef.current = []
+  }, [])
+
+  const totalRef = useRef(0)
+
+  const step = useCallback(direction => {
+    setIndex(current => {
+      const total = rangesRef.current.length
+      if (total === 0) {
+        totalRef.current = 0
+        return 0
+      }
+      // The match list GROWS underneath us as scrolling lazily loads older
+      // history. Wrapping there is wrong: the reader pressed "next" at hit
+      // 4 of 4 because that was the end a moment ago, and wrapping to 0
+      // teleports them to the bottom of a list they never saw. Only wrap
+      // around a list that did not change since the previous step.
+      const grew = total > totalRef.current
+      totalRef.current = total
+      const next = current + direction
+      if (next < 0) return total - 1
+      if (next >= total) return grew ? total - 1 : 0
+      return next
+    })
+    setNavigation(value => value + 1)
+  }, [])
+
+  // The one place that scrolls. Runs on an explicit navigation only, never on
+  // a re-scan, so the reader's own scrolling is never fought.
+  //
+  // One corrective re-check follows, because a query change can force the
+  // chat to lazily load history, which shifts everything the first reveal
+  // measured. The correction is abandoned the moment the reader scrolls, so
+  // it can never pull the viewport back out from under them.
+  const readerMovedRef = useRef(false)
+  const indexRef = useRef(index)
+  indexRef.current = index
+  useEffect(() => {
+    if (!enabled || !open || navigation === 0) return undefined
+    const container = wholePage ? document.scrollingElement : (findScroller() ?? findChatColumn())
+    reveal(container, rangesRef.current[indexRef.current] ?? null, true)
+    if (container === null) return undefined
+    const generation = navigation
+    readerMovedRef.current = false
+    const markMoved = () => { readerMovedRef.current = true }
+    container.addEventListener('wheel', markMoved, { passive: true })
+    container.addEventListener('touchstart', markMoved, { passive: true })
+    const timer = setTimeout(() => {
+      if (readerMovedRef.current) return
+      if (generation !== navigation) return
+      const target = rangesRef.current[indexRef.current] ?? null
+      if (target === null) return
+      const rect = target.getBoundingClientRect()
+      const box = container.getBoundingClientRect()
+      if (rect.bottom >= box.top && rect.top <= box.bottom) return
+      reveal(container, target, false)
+    }, 420)
+    return () => {
+      clearTimeout(timer)
+      container.removeEventListener('wheel', markMoved)
+      container.removeEventListener('touchstart', markMoved)
+    }
+  }, [enabled, open, navigation])
+
+  if (!enabled || !open) return null
+
+  const onKeyDown = event => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      step(event.shiftKey ? -1 : 1)
+      return
+    }
+    if (event.key === 'ArrowDown' || event.key === 'F3') {
+      event.preventDefault()
+      step(1)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      step(-1)
+    }
+  }
+
+  return React.createElement('div', {
+    className: 'dsh-powertoys-bar',
+    role: 'search',
+    'aria-label': '在会话中查找',
+    onKeyDown,
+  },
+    React.createElement('input', {
+      ref: inputRef,
+      type: 'text',
+      value: query,
+      placeholder: wholePage ? '在当前页面查找…' : '在当前会话中查找…',
+      'aria-label': '查找内容',
+      onChange: event => {
+        setQuery(event.target.value)
+        setIndex(0)
+        setNavigation(value => value + 1)
+      },
+    }),
+    React.createElement('span', {
+      className: 'dsh-powertoys-count',
+      'data-empty': query !== '' && count === 0 ? 'true' : 'false',
+      title: paintable ? undefined : '当前运行时没有 CSS Custom Highlight API：计数与跳转可用，高亮不可用',
+    }, query === '' ? '' : `${count === 0 ? 0 : index + 1}/${count}`),
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-btn',
+      title: '上一处（Shift+Enter / ↑）',
+      disabled: count === 0,
+      onClick: () => step(-1),
+    }, '↑'),
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-btn',
+      title: '下一处（Enter / ↓）',
+      disabled: count === 0,
+      onClick: () => step(1),
+    }, '↓'),
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-scope',
+      title: wholePage ? '只搜当前会话' : '搜整个页面',
+      onClick: () => {
+        setWholePage(value => !value)
+        setIndex(0)
+        setNavigation(value => value + 1)
+      },
+    }, wholePage ? '整页' : '会话'),
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-btn',
+      title: '关闭（Esc）',
+      onClick: close,
+    }, '✕'),
+  )
+}
+
+/** Header magnifier that opens the find bar by pointer. */
+export function FindButton() {
+  const enabled = useFeatureEnabled('find')
+  if (!enabled) return null
+  return React.createElement('button', {
+    type: 'button',
+    className: 'dsh-powertoys-icon',
+    title: '在会话中查找（Ctrl+Alt+Shift+F，或 Ctrl+Shift+F）',
+    'aria-label': '在会话中查找',
+    // Seed from the current selection so a highlighted phrase becomes the
+    // query. The bar picks it up and selects the field for replacement.
+    onClick: openFindBar,
+  }, React.createElement(SearchIcon))
+}
+
+/** Publish the find-open event, seeding from the current selection. */
+export function openFindBar() {
+  if (!isFeatureEnabled('find')) return
+  const seed = window.getSelection()?.toString() ?? ''
+  window.dispatchEvent(new CustomEvent(FIND_OPEN_EVENT, { detail: { seed } }))
+}
+
+/**
+ * Document-level Ctrl/Cmd+Shift+F fallback.
+ *
+ * Deliberately NOT routed through the shortcut registry: this listener needs
+ * no registration, so the feature keeps working when a default binding is
+ * refused, when the profile is web:linux (whose allowlist admits only three
+ * combinations), or when another plugin claims the same chord later.
+ * @param ctx - client root context, used for the effect's lifetime.
+ */
+export function scope_onKeydown(ctx) {
+  ctx.effect(() => {
+    const onKeyDown = event => {
+      // When `find` is disabled, bail immediately without preventing default
+      // or stopping propagation so native/host Ctrl/Cmd+Shift+F still works.
+      if (!isFeatureEnabled('find')) return
+      if (event.defaultPrevented) return
+      if (event.isComposing || event.repeat) return
+      const primary = event.ctrlKey || event.metaKey
+      if (!primary || !event.shiftKey || event.altKey) return
+      if (event.code !== 'KeyF') return
+      event.preventDefault()
+      event.stopPropagation()
+      openFindBar()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, 'powertoys: find fallback binding')
+}

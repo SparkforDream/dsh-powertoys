@@ -1,0 +1,208 @@
+/**
+ * Persisted feature toggle & alert configuration stores (with legacy migration).
+ */
+import { useEffect, useState } from '../react.js'
+import {
+  DEFAULT_FEATURES,
+  FEATURES_KEY,
+  LEGACY_FEATURES_KEY,
+  LEGACY_NOTIFY_KEY,
+  NOTIFY_KEY,
+  readStorageJson,
+  sanitizeFeatures,
+  writeStorageJson,
+} from '../constants.js'
+import { turnEndStore } from './turn-end.js'
+
+/* ---------------- pending-interaction alert ---------------- */
+
+/**
+ * The alert system exists because a one-shot sound is the wrong instrument
+ * for this problem: the user is away from the keyboard precisely when a
+ * prompt appears, so a single chime is heard by nobody. This repeats until
+ * the prompt is answered.
+ *
+ * The signal is `useSessionStatus(...).pendingInteraction`, which is a
+ * PERSISTENT state projected by `uiSession` from the domains that publish
+ * pending interactions (`ui-approval` for approval prompts,
+ * `ui-user-questions` for question cards). It stays truthy for as long as
+ * the prompt is on screen, which is exactly the lifetime we need — no
+ * guessing from transient events.
+ */
+export const BUILTIN_SOUNDS = [
+  { id: 'chime', label: '清脆双音（默认）' },
+  { id: 'pulse', label: '短促脉冲' },
+  { id: 'bell', label: '柔和铃音' },
+  { id: 'file', label: '自定义音效…' },
+]
+
+export const DEFAULT_NOTIFY = {
+  enabled: true,
+  intervalSec: 15,
+  volume: 0.6,
+  sound: 'chime',
+  fileName: '',
+  maxSeconds: 600,
+}
+
+export function sanitizeNotify(raw) {
+  const out = { ...DEFAULT_NOTIFY }
+  if (typeof raw !== 'object' || raw === null) return out
+  if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled
+  if (Number.isFinite(raw.intervalSec)) {
+    out.intervalSec = Math.min(600, Math.max(3, Math.round(raw.intervalSec)))
+  }
+  if (Number.isFinite(raw.volume)) out.volume = Math.min(1, Math.max(0, raw.volume))
+  if (typeof raw.sound === 'string' && BUILTIN_SOUNDS.some(entry => entry.id === raw.sound)) {
+    out.sound = raw.sound
+  }
+  if (typeof raw.fileName === 'string') out.fileName = raw.fileName
+  if (Number.isFinite(raw.maxSeconds)) {
+    out.maxSeconds = Math.min(7200, Math.max(0, Math.round(raw.maxSeconds)))
+  }
+  return out
+}
+
+/**
+ * Shared PowerToys-style feature toggles + alert config stores.
+ *
+ * Zero-loss migration: on first load, if `dsh-powertoys:features` or
+ * `dsh-powertoys:notify` is absent, values are migrated from the legacy
+ * `dsh-workbench:features` / `dsh-workbench:notify` keys and persisted
+ * under the new keys. If `features.alert` is absent while `notify.enabled`
+ * is present, `features.alert` inherits `notify.enabled`. At runtime,
+ * toggling `alert` and `notify.enabled` stay strictly in sync.
+ */
+function createConfigStores() {
+  const newFeaturesRaw = readStorageJson(FEATURES_KEY)
+  const legacyFeaturesRaw = newFeaturesRaw === null ? readStorageJson(LEGACY_FEATURES_KEY) : null
+  const newNotifyRaw = readStorageJson(NOTIFY_KEY)
+  const legacyNotifyRaw = newNotifyRaw === null ? readStorageJson(LEGACY_NOTIFY_KEY) : null
+
+  const rawFeatures = newFeaturesRaw ?? legacyFeaturesRaw
+  const rawNotify = newNotifyRaw ?? legacyNotifyRaw
+
+  const hasExplicitFeatureAlert = rawFeatures !== null
+    && typeof rawFeatures === 'object'
+    && !Array.isArray(rawFeatures)
+    && typeof rawFeatures.alert === 'boolean'
+  const hasExplicitNotifyEnabled = rawNotify !== null
+    && typeof rawNotify === 'object'
+    && !Array.isArray(rawNotify)
+    && typeof rawNotify.enabled === 'boolean'
+
+  const initialFeatures = sanitizeFeatures(rawFeatures)
+  const initialNotify = sanitizeNotify(rawNotify)
+  if (!hasExplicitFeatureAlert && hasExplicitNotifyEnabled) {
+    initialFeatures.alert = initialNotify.enabled
+  } else if (hasExplicitFeatureAlert) {
+    initialNotify.enabled = initialFeatures.alert
+  }
+
+  const migratedFeatures = newFeaturesRaw === null && legacyFeaturesRaw !== null
+  const migratedNotify = newNotifyRaw === null && legacyNotifyRaw !== null
+  if (migratedFeatures || (newFeaturesRaw === null && migratedNotify)) {
+    writeStorageJson(FEATURES_KEY, initialFeatures)
+  }
+  if (migratedNotify || (newNotifyRaw === null && migratedFeatures)) {
+    writeStorageJson(NOTIFY_KEY, initialNotify)
+  }
+
+  let featureSnapshot = { status: 'ready', value: initialFeatures }
+  let notifySnapshot = { status: 'ready', value: initialNotify }
+  const featureListeners = new Set()
+  const notifyListeners = new Set()
+
+  const emitFeatures = () => {
+    for (const listener of [...featureListeners]) listener()
+  }
+  const emitNotify = () => {
+    for (const listener of [...notifyListeners]) listener()
+  }
+
+  const commitFeatures = (next, syncNotify) => {
+    featureSnapshot = { status: 'ready', value: next }
+    writeStorageJson(FEATURES_KEY, next)
+    emitFeatures()
+    if (syncNotify && notifySnapshot.value.enabled !== next.alert) {
+      commitNotify(sanitizeNotify({ ...notifySnapshot.value, enabled: next.alert }), false)
+    }
+  }
+
+  const commitNotify = (next, syncFeatures) => {
+    notifySnapshot = { status: 'ready', value: next }
+    writeStorageJson(NOTIFY_KEY, next)
+    emitNotify()
+    if (syncFeatures && featureSnapshot.value.alert !== next.enabled) {
+      commitFeatures(sanitizeFeatures({ ...featureSnapshot.value, alert: next.enabled }), false)
+    }
+  }
+
+  const featureStore = {
+    getSnapshot: () => featureSnapshot,
+    subscribe(listener) {
+      featureListeners.add(listener)
+      return () => featureListeners.delete(listener)
+    },
+    set(patch, options) {
+      const next = sanitizeFeatures({ ...featureSnapshot.value, ...patch })
+      commitFeatures(next, options?.syncNotify !== false)
+    },
+    setEnabled(id, enabled) {
+      featureStore.set({ [id]: Boolean(enabled) })
+    },
+    reset(options) {
+      commitFeatures({ ...DEFAULT_FEATURES }, options?.syncNotify !== false)
+    },
+  }
+
+  const notifyStore = {
+    getSnapshot: () => notifySnapshot,
+    subscribe(listener) {
+      notifyListeners.add(listener)
+      return () => notifyListeners.delete(listener)
+    },
+    set(patch, options) {
+      const next = sanitizeNotify({ ...notifySnapshot.value, ...patch })
+      commitNotify(next, options?.syncFeatures !== false)
+    },
+    reset(options) {
+      commitNotify({ ...DEFAULT_NOTIFY }, options?.syncFeatures !== false)
+    },
+  }
+
+  return { featureStore, notifyStore }
+}
+
+export const { featureStore, notifyStore } = createConfigStores()
+
+export function isFeatureEnabled(id) {
+  return featureStore.getSnapshot().value[id] !== false
+}
+
+export function useFeatures() {
+  const [snapshot, setSnapshot] = useState(() => featureStore.getSnapshot())
+  useEffect(() => featureStore.subscribe(() => setSnapshot(featureStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+export function useFeatureEnabled(id) {
+  const features = useFeatures()
+  return features[id] !== false
+}
+
+/** Subscribe a component to the shared alert store. */
+export function useNotifyConfig() {
+  const [snapshot, setSnapshot] = useState(() => notifyStore.getSnapshot())
+  useEffect(() => notifyStore.subscribe(() => setSnapshot(notifyStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+export function resetAllConfig() {
+  featureStore.reset({ syncNotify: false })
+  notifyStore.reset({ syncFeatures: false })
+  // One-shot intents are not persisted, but "恢复默认" must also drop an
+  // armed switch: leaving the machine set to power off after a reset would
+  // be the worst possible surprise.
+  turnEndStore.reset()
+}

@@ -26,7 +26,7 @@
 
 ### 1. 模块化架构与无损配置迁移
 
-- `lib/client.js` 以 `id: 'dsh-powertoys'` 加载，通过声明式 `MODULES` 注册表定义五个可独立开关的模块：`duration`、`explorer`、`find`、`reload`、`alert`。
+- `lib/client.js` 由 `src/client/**` 通过零依赖脚本 `scripts/build-client.mjs` 生成，以 `id: 'dsh-powertoys'` 加载，通过声明式 `MODULES` 注册表定义六个可独立开关的模块：`duration`、`explorer`、`find`、`reload`、`alert`、`turnEnd`。
 - 设置页注册于 `settings.section`（`id: 'powertoys'`，标签 `'DSH PowerToys'`），所有模块开关即时生效，无需刷新页面。
 - 存储键名与迁移策略：
   - 模块开关：`localStorage['dsh-powertoys:features']`（首次加载若不存在则自动从旧键 `dsh-workbench:features` 迁移并落盘）。
@@ -87,35 +87,61 @@ node "<DSH安装目录>\resources\app\dsh\node_modules\@deepseek-ai\dsh\lib\bin.
   --profile powertoystest --port 6333 --no-open
 ```
 
-## 四、测试脚本与预览构建
+## 四、源码模块化结构与构建
+
+宿主侧直接运行原生 Node ESM，浏览器侧由零依赖构建脚本 `scripts/build-client.mjs` 编译为单文件 `lib/client.js`（保持 0 运行时与开发依赖）：
+
+```text
+lib/
+  index.js                     # 宿主总入口（Cordis 注册）
+  host/
+    stats-projection.js        # powertoysStats 会话事件折叠投影
+    shutdown.js                # /powertoys/shutdown 鉴权路由与安全护栏
+  client.js                    # [自动生成] DSH 浏览器端单文件 bundle
+src/client/
+  react.js                     # React 运行时桥接
+  constants.js                 # 常量、Slot IDs、存储键、MODULES 注册表
+  format.js / styles.js / icons.js / audio.js
+  stores/                      # config.js（持久化）, turn-end.js（非持久化）
+  modules/                     # duration / explorer / find / reload / alert / turn-end
+  settings.js / index.js       # 设置页与主装配
+```
+
+新增模块只需 4 步：
+1. 在 `src/client/constants.js` 的 `MODULES` 注册元信息；
+2. 在 `src/client/modules/<name>.js` 编写模块并登记到 `scripts/build-client.mjs` 的 `MANIFEST`；
+3. 在 `src/client/index.js`（与按需 `src/client/settings.js`）挂接槽位；
+4. 运行 `npm run build && npm test`（打包器会静态校验孤儿文件、DAG 无环、符号导出匹配、无顶层重名冲突与语法正确性）。
+
+## 五、测试脚本与预览构建
 
 | 脚本 | 作用 |
 |---|---|
+| `test/client-build.mjs` | 校验全部 21 个源码/宿主文件语法、`lib/client.js` 与 `src/client/**` 逐字节一致，及纯 ESM 模块直接导入单测 |
 | `test/replay.mjs <jsonl>` | 插件折叠 vs 独立重算，逐字段对账 |
 | `test/verify.mjs [jsonl]` | 审批扣除、未决审批不泄漏与中止清理（传入日志与 `$DSH_SESSION_STATS` 时可与官方 `sessionStats` 逐字段对齐） |
 | `test/ask-fold.mjs` | 合成 8 分钟提问等待，8 项断言 |
 | `test/ask-real.mjs <log>` | 真实日志双路对账，打印算法差值 |
-| `test/client-registration.mjs` | vm 桩，断言 7 条槽位注册、无重复 id、每个 slot 只 inject 一次及 `powertoys.find` 快捷键契约 |
-| `test/client-render.mjs` | 多根迷你 React + 假定时器 + 假 Web Audio + 假 IndexedDB，覆盖 5 项模块实时开关、快捷键透传、配置持久化、一键重置与旧版 `dsh-workbench` 无损迁移 |
+| `test/client-registration.mjs` | vm 桩，断言槽位注册、无重复 id、每个 slot 只 inject 一次及 `powertoys.find` 快捷键契约 |
+| `test/client-render.mjs` | 多根迷你 React + 假定时器 + 假 Web Audio + 假 IndexedDB，覆盖 6 项模块实时开关、快捷键透传、配置持久化、一键重置、本轮结束弹窗与旧版 `dsh-workbench` 无损迁移 |
+| `test/shutdown-route.mjs` | 通过依赖注入测试 `/powertoys/shutdown` 路由方法门禁、鉴权、钳位、干跑与安全护栏 |
 | `test/live-watch.mjs [秒]` | 每 2 秒采样当前会话，等待期间逐帧观察 |
 | `test/fold-growth.mjs <基线>` | 折叠增量 vs 独立 step 跨度对账 |
 
 常用命令：
 
 ```pwsh
+# 修改 src/client/** 后重新生成 lib/client.js
+npm run build
+npm run build:check
+
+# 一键运行全套离线检查与测试
+npm test
+
 # 预览卡片（从 lib/client.js 抽取 CSS 生成 preview/*.html）
 npm run preview
 python -m http.server 8899 --bind 127.0.0.1
 # 浏览器打开 http://127.0.0.1:8899/preview/index.html
-
-# 离线检查与测试
-node --check lib/index.js
-node --check lib/client.js
-node test/client-registration.mjs
-node test/client-render.mjs
-node test/shutdown-route.mjs
-node test/ask-fold.mjs
-node test/verify.mjs
 
 # 日志对账
 node test/replay.mjs "<session>.jsonl"
@@ -130,7 +156,7 @@ import { readFileSync, writeFileSync } from 'node:fs'; import zlib from 'node:zl
 writeFileSync('out.jsonl', zlib.zstdDecompressSync(readFileSync(process.argv[1])))" "$HOME\.dsh\sessions\...\session.v4.jsonl.zstd"
 ```
 
-## 五、已知内部边界
+## 六、已知内部边界
 
 - `toolMs` 含 `tool/call` → `approval/asked` 之间的毫秒级调度开销。
 - `step/end` 是原子事件：跨基线的步骤会把基线之前那段一起结算，分窗口对账时需单独扣（见 `test/fold-growth.mjs` 的 `straddlerMs`）。
