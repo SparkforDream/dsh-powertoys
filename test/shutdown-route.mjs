@@ -120,6 +120,14 @@ async function call(req) {
 
 console.log('shutdown route:')
 
+/**
+ * The test asserts against a substituted `spawn`, so nothing here can reach the
+ * real binary. That was already true, but the incident that motivated the
+ * dry-run flag was a live probe rather than a test, so this suite also pins the
+ * dry-run contract: a request that says `dryRun` must report argv and spawn
+ * nothing at all.
+ */
+
 const notAllowed = await call(makeReq({ method: 'PUT' }))
 check('unsupported method is 405', notAllowed.status, 405)
 
@@ -141,6 +149,36 @@ if (process.platform !== 'win32') {
   check('non-win32 answers 501', unsupported.status, 501)
   check('non-win32 spawns nothing', spawnCalls.length, 0)
 } else {
+  // Dry run first: this is the path a verification run is supposed to take.
+  spawnCalls.length = 0
+  const preview = await call(makeReq({
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify({ delaySeconds: 60, dryRun: true }),
+  }))
+  check('dryRun answers 200', preview.status, 200)
+  check('dryRun reports itself', preview.json?.dryRun, true)
+  check('dryRun spawns nothing', spawnCalls.length, 0)
+  check('dryRun reports the argv it would use', preview.json?.argv?.[0], '/s')
+  check('dryRun argv is a plain array', Array.isArray(preview.json?.argv), true)
+  check('dryRun leaves nothing scheduled', preview.json?.scheduled, null)
+
+  // The env kill switch overrides an ordinary, non-dry request.
+  process.env.DSH_POWERTOYS_NO_SHUTDOWN = '1'
+  try {
+    spawnCalls.length = 0
+    const suppressed = await call(makeReq({
+      method: 'POST',
+      contentType: 'application/json',
+      body: JSON.stringify({ delaySeconds: 60 }),
+    }))
+    check('kill switch answers 200', suppressed.status, 200)
+    check('kill switch marks the reply as a dry run', suppressed.json?.dryRun, true)
+    check('kill switch spawns nothing', spawnCalls.length, 0)
+  } finally {
+    delete process.env.DSH_POWERTOYS_NO_SHUTDOWN
+  }
+
   spawnCalls.length = 0
   const scheduled = await call(makeReq({
     method: 'POST',
