@@ -197,7 +197,7 @@ export const CSS = `
   padding-top: 8px;
   border-top: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.16));
 }
-.dsh-powertoys-module-body[data-disabled="true"] {
+.dsh-powertoys-module-body[data-disabled="true"] > .dsh-powertoys-field:not([data-safety="true"]) {
   opacity: .52;
 }
 .dsh-powertoys-switch {

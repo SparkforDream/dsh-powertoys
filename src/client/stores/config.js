@@ -123,6 +123,11 @@ function createConfigStores() {
   const commitFeatures = (next, syncNotify) => {
     featureSnapshot = { status: 'ready', value: next }
     writeStorageJson(FEATURES_KEY, next)
+    if (next.turnEnd === false) {
+      // Disarm any un-fired one-shot intents when the module is switched off,
+      // while leaving an already-scheduled OS shutdown intact for cancellation.
+      turnEndStore.disarm('all')
+    }
     emitFeatures()
     if (syncNotify && notifySnapshot.value.enabled !== next.alert) {
       commitNotify(sanitizeNotify({ ...notifySnapshot.value, enabled: next.alert }), false)

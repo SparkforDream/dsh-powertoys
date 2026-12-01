@@ -118,10 +118,15 @@ function createTurnEndStore() {
     },
     reset() {
       value = { ...DEFAULT_TURN_END }
-      busy = ''
-      notice = { tone: '', text: '' }
       alarm = null
-      shutdown = null
+      // Preserve an already-scheduled real OS shutdown so "恢复默认" can never
+      // hide the user's Cancel button while Windows is still counting down.
+      const liveShutdown = shutdown !== null && shutdown.dryRun !== true
+      if (!liveShutdown) {
+        shutdown = null
+        busy = ''
+        notice = { tone: '', text: '' }
+      }
       emit()
     },
   }

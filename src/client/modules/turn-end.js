@@ -21,6 +21,22 @@ import { turnEndStore, useTurnEnd } from '../stores/turn-end.js'
  * @param root0 - standard overlay props.
  * @param root0.useSessionStatus - per-Session running/pending snapshot.
  */
+export async function rehydrateShutdownFromHost() {
+  try {
+    const res = await fetch('powertoys/shutdown')
+    if (!res.ok) return null
+    const body = await res.json().catch(() => null)
+    if (body === null) return null
+    if (body.scheduled && typeof body.scheduled.at === 'number' && body.scheduled.at > Date.now()) {
+      turnEndStore.setShutdown(body.scheduled)
+      return body.scheduled
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export async function cancelShutdownOnHost() {
   turnEndStore.setStatus('cancel', { tone: '', text: '正在取消自动关机…' })
   try {
@@ -73,37 +89,33 @@ export function TurnEndRuntime({ useSessionStatus }) {
     turnEndStore.stopAlarm()
   }, [stopRepeat])
 
-  // Stop the interval whenever the module is turned off or the alarm popup is dismissed.
+  // Stop the interval, alarm popup, and any un-fired armed intents whenever
+  // the module is turned off — leaving an already-scheduled OS shutdown intact.
   useEffect(() => {
     if (!enabled) {
       stopRepeat()
       turnEndStore.stopAlarm()
+      turnEndStore.disarm('all')
       return
     }
     if (alarm === null || !alarm.repeating) stopRepeat()
   }, [enabled, alarm, stopRepeat])
 
   // Re-hydrate an already-scheduled host shutdown on mount (e.g. after page reload)
-  // so the user always gets a one-click Cancel button during the countdown window.
+  // EVEN when `turnEnd` is toggled off, so an active OS countdown never loses its
+  // one-click Cancel button.
   useEffect(() => {
-    if (!enabled) return undefined
     let cancelled = false
-    fetch('powertoys/shutdown')
-      .then(res => (res.ok ? res.json().catch(() => null) : null))
-      .then(body => {
-        if (cancelled || body === null) return
-        if (body.scheduled && typeof body.scheduled.at === 'number' && body.scheduled.at > Date.now()) {
-          turnEndStore.setShutdown(body.scheduled)
-          setNowMs(Date.now())
-        }
-      })
-      .catch(() => {})
+    rehydrateShutdownFromHost().then(scheduled => {
+      if (!cancelled && scheduled !== null) setNowMs(Date.now())
+    })
     return () => { cancelled = true }
-  }, [enabled])
+  }, [])
 
-  // Live 1s countdown while a real shutdown is scheduled.
+  // Live 1s countdown while a real shutdown is scheduled — runs regardless of
+  // `enabled` so toggling the module off cannot freeze the remaining seconds.
   useEffect(() => {
-    if (!enabled || shutdown === null || shutdown.dryRun || typeof shutdown.at !== 'number') {
+    if (shutdown === null || shutdown.dryRun || typeof shutdown.at !== 'number') {
       return undefined
     }
     setNowMs(Date.now())
@@ -116,7 +128,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
       }
     }, 1000)
     return () => clearInterval(timer)
-  }, [enabled, shutdown])
+  }, [shutdown])
 
   const requestShutdown = useCallback(async delaySeconds => {
     turnEndStore.setStatus('shutdown', { tone: '', text: `正在请求关机（延迟 ${delaySeconds} 秒）…` })
@@ -229,7 +241,11 @@ export function TurnEndRuntime({ useSessionStatus }) {
   useEffect(() => () => stopRepeat(), [stopRepeat])
 
   const armed = turnEnd.alertArmed || turnEnd.shutdownArmed
-  if (!enabled || (!armed && alarm === null && shutdown === null)) return null
+  const showAlarm = enabled && alarm !== null
+  const showArmed = enabled && armed
+  // Always keep a real OS shutdown countdown visible even when `turnEnd` is off.
+  const showShutdown = shutdown !== null && (enabled || shutdown.dryRun !== true)
+  if (!showAlarm && !showArmed && !showShutdown) return null
 
   const remainingSec = shutdown !== null && !shutdown.dryRun && typeof shutdown.at === 'number'
     ? Math.max(0, Math.ceil((shutdown.at - nowMs) / 1000))
@@ -247,7 +263,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
     className: 'dsh-powertoys-toast-stack',
     'data-role': 'turnend-overlay',
   },
-    alarm === null
+    !showAlarm
       ? null
       : React.createElement('div', {
         className: 'dsh-powertoys-alarm-card',
@@ -277,7 +293,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
         ),
       ),
 
-    shutdown === null
+    !showShutdown
       ? null
       : shutdown.dryRun === true
         ? React.createElement('div', {
@@ -327,7 +343,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
           ),
         ),
 
-    !armed
+    !showArmed
       ? null
       : React.createElement('div', {
         className: 'dsh-powertoys-armed-pill',

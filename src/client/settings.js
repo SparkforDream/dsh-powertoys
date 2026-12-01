@@ -13,7 +13,7 @@ import {
   useNotifyConfig,
 } from './stores/config.js'
 import { turnEndStore, useTurnEnd } from './stores/turn-end.js'
-import { cancelShutdownOnHost } from './modules/turn-end.js'
+import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-end.js'
 
 /**
  * Settings → DSH PowerToys.
@@ -43,6 +43,14 @@ export function PowerToysSettings() {
     })
     return () => { alive = false }
   }, [config.fileName])
+
+  // Always check whether the host has an active OS shutdown so Settings shows
+  // the Cancel button even if `turnEnd` is disabled or Settings opened standalone.
+  useEffect(() => {
+    if (turnEndStore.getSnapshot().shutdown === null) {
+      void rehydrateShutdownFromHost()
+    }
+  }, [])
 
   const set = patch => notifyStore.set(patch)
 
@@ -229,7 +237,7 @@ export function PowerToysSettings() {
 
       activeShutdown === null || activeShutdown.dryRun === true
         ? null
-        : React.createElement('div', { className: 'dsh-powertoys-field' },
+        : React.createElement('div', { className: 'dsh-powertoys-field', 'data-safety': 'true' },
           React.createElement('div', { className: 'dsh-powertoys-field-label' },
             React.createElement('b', null, '已安排关机'),
             React.createElement('small', null, '点击可立即中止当前 Windows 关机倒计时'),
@@ -247,7 +255,7 @@ export function PowerToysSettings() {
 
       notice.text === ''
         ? null
-        : React.createElement('div', { className: 'dsh-powertoys-field' },
+        : React.createElement('div', { className: 'dsh-powertoys-field', 'data-safety': 'true' },
           React.createElement('div', { className: 'dsh-powertoys-field-label' }, ''),
           React.createElement('div', { className: 'dsh-powertoys-field-body' },
             React.createElement('span', {

@@ -1079,6 +1079,141 @@ console.log('\nturn-end reminder & shutdown:')
   hydrateRuntime.unmount()
 }
 
+// 7d. Safety escape-hatch: disabling turnEnd, reloading while disabled, or
+// clicking "恢复默认" must NEVER hide an already-scheduled OS shutdown or freeze
+// its 1s countdown.
+{
+  let hostScheduled = null
+  const safeHost = loadPlugin({}, {
+    fetchHandler: async (url, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ platform: 'win32', supported: true, scheduled: hostScheduled }),
+        }
+      }
+      const payload = JSON.parse(init?.body ?? '{}')
+      if (payload.cancel === true) {
+        hostScheduled = null
+        return { ok: true, status: 200, json: async () => ({ ok: true, cancelled: true, scheduled: null }) }
+      }
+      hostScheduled = { at: Date.now() + 60_000, delaySeconds: 60 }
+      return { ok: true, status: 200, json: async () => ({ ok: true, scheduled: hostScheduled }) }
+    },
+  })
+  const running = new Set()
+  const props = () => ({
+    useSessionStatus: selector => selector(new Map([...running].map(id => [id, { running: true }]))),
+  })
+  const panel = safeHost.mount(safeHost.byId['powertoys'].component, { close() {} })
+  const runtime = safeHost.mount(safeHost.byId['powertoys:turnend'].component, props())
+  await safeHost.flush()
+
+  // (a) Disabling turnEnd disarms un-fired intents immediately.
+  find(panel.tree, n => n.props?.['data-role'] === 'turnend-alert-arm')[0].props.onChange({ target: { checked: true } })
+  find(panel.tree, n => n.props?.['data-role'] === 'turnend-shutdown-arm')[0].props.onChange({ target: { checked: true } })
+  await safeHost.flush()
+  check('armed pill visible before disabling turnEnd',
+    find(runtime.tree, n => n.props?.['data-role'] === 'turnend-armed-pill').length, 1)
+  getModuleCheckbox(panel.tree, 'turnEnd').props.onChange({ target: { checked: false } })
+  await safeHost.flush()
+  check('disabling turnEnd clears alertArmed',
+    find(panel.tree, n => n.props?.['data-role'] === 'turnend-alert-arm')[0].props.checked, false)
+  check('disabling turnEnd clears shutdownArmed',
+    find(panel.tree, n => n.props?.['data-role'] === 'turnend-shutdown-arm')[0].props.checked, false)
+  check('disabling turnEnd with no live shutdown hides overlay', runtime.tree, null)
+
+  // Re-enable, arm, run -> idle to schedule a real OS shutdown.
+  getModuleCheckbox(panel.tree, 'turnEnd').props.onChange({ target: { checked: true } })
+  await safeHost.flush()
+  find(panel.tree, n => n.props?.['data-role'] === 'turnend-shutdown-arm')[0].props.onChange({ target: { checked: true } })
+  await safeHost.flush()
+  running.add('s-safe')
+  runtime.update(props())
+  await safeHost.flush()
+  running.clear()
+  runtime.update(props())
+  await safeHost.flush()
+  check('real shutdown scheduled and dialog mounted',
+    find(runtime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-dialog').length, 1)
+
+  // (b) Toggle turnEnd OFF while shutdown is counting down -> dialog, 1s timer,
+  // and settings Cancel button MUST stay alive.
+  getModuleCheckbox(panel.tree, 'turnEnd').props.onChange({ target: { checked: false } })
+  await safeHost.flush()
+  check('disabling turnEnd keeps shutdown countdown dialog mounted',
+    find(runtime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-dialog').length, 1)
+  check('disabling turnEnd keeps 1s countdown interval ticking',
+    [...safeHost.timers.values()].filter(t => t.ms === 1000).length, 1)
+  check('disabling turnEnd keeps settings cancel button mounted',
+    find(panel.tree, n => n.props?.['data-role'] === 'turnend-settings-cancel-shutdown').length, 1)
+  check('settings cancel field marked data-safety="true" so it never dims',
+    find(panel.tree, n => n.props?.['data-safety'] === 'true').length >= 1, true)
+
+  // (c) Clicking "恢复默认" while shutdown is active MUST NOT wipe the Cancel UI.
+  const resetBtn = find(panel.tree, n => n.type === 'button' && n.children[0] === '恢复默认')[0]
+  resetBtn.props.onClick()
+  await safeHost.flush()
+  check('resetAllConfig preserves live shutdown countdown dialog',
+    find(runtime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-dialog').length, 1)
+  check('resetAllConfig preserves settings cancel button',
+    find(panel.tree, n => n.props?.['data-role'] === 'turnend-settings-cancel-shutdown').length, 1)
+
+  // (d) Disable again and simulate full page reload while turnEnd is persisted OFF.
+  getModuleCheckbox(panel.tree, 'turnEnd').props.onChange({ target: { checked: false } })
+  await safeHost.flush()
+  const persistedFeatures = safeHost.storage.get('dsh-powertoys:features')
+  runtime.unmount()
+  panel.unmount()
+
+  const reloadHost = loadPlugin({ 'dsh-powertoys:features': persistedFeatures }, {
+    fetchHandler: async (url, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ platform: 'win32', supported: true, scheduled: hostScheduled }),
+        }
+      }
+      hostScheduled = null
+      return { ok: true, status: 200, json: async () => ({ ok: true, cancelled: true, scheduled: null }) }
+    },
+  })
+  const reloadRuntime = reloadHost.mount(reloadHost.byId['powertoys:turnend'].component, {
+    useSessionStatus: selector => selector(new Map()),
+  })
+  await reloadHost.flush()
+  check('reloaded page with turnEnd disabled still re-hydrates shutdown dialog',
+    find(reloadRuntime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-dialog').length, 1)
+  check('reloaded disabled page still runs 1s countdown interval',
+    [...reloadHost.timers.values()].filter(t => t.ms === 1000).length, 1)
+
+  // Clicking Cancel from the disabled-state dialog cancels on host and cleans up.
+  find(reloadRuntime.tree, n => n.props?.['data-role'] === 'turnend-shutdown-cancel')[0].props.onClick()
+  await reloadHost.flush()
+  check('cancelling from disabled-state dialog clears host schedule', hostScheduled, null)
+  check('cancelling from disabled-state dialog unmounts overlay', reloadRuntime.tree, null)
+  reloadRuntime.unmount()
+
+  // (e) Standalone Settings mount with turnEnd disabled also re-hydrates Cancel button.
+  hostScheduled = { at: Date.now() + 50_000, delaySeconds: 60 }
+  const settingsOnlyHost = loadPlugin({ 'dsh-powertoys:features': persistedFeatures }, {
+    fetchHandler: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ platform: 'win32', supported: true, scheduled: hostScheduled }),
+    }),
+  })
+  const standalonePanel = settingsOnlyHost.mount(settingsOnlyHost.byId['powertoys'].component, { close() {} })
+  await settingsOnlyHost.flush()
+  check('standalone settings mount with turnEnd disabled re-hydrates cancel button',
+    find(standalonePanel.tree, n => n.props?.['data-role'] === 'turnend-settings-cancel-shutdown').length, 1)
+  standalonePanel.unmount()
+}
+
 /* ==================================================================== */
 /* 8. zero-loss migration from legacy dsh-workbench + corrupt storage   */
 /* ==================================================================== */
