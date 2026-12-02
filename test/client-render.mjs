@@ -439,7 +439,35 @@ function loadPlugin(initialStorage = {}, options = {}) {
       fetchLog.push({ url, init })
       if (typeof options.fetchHandler === 'function') return options.fetchHandler(url, init)
       if (!init || (init.method ?? 'GET').toUpperCase() === 'GET') {
-        return { ok: true, status: 200, json: async () => ({ platform: 'win32', supported: true, scheduled: null }) }
+        if (String(url).includes('lifecycle')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              platform: 'win32',
+              mode: 'desktop',
+              capabilities: {
+                reload: { supported: true, reason: '' },
+                restart: { supported: true, reason: '' },
+                quit: { supported: true, reason: '' },
+              },
+            }),
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            platform: 'win32',
+            supported: true,
+            capabilities: {
+              shutdown: { supported: true, reason: '' },
+              sleep: { supported: true, reason: '' },
+              hibernate: { supported: true, reason: '' },
+            },
+            scheduled: null,
+          }),
+        }
       }
       const parsed = typeof init.body === 'string' ? JSON.parse(init.body) : {}
       if (parsed.cancel === true) {
@@ -609,8 +637,11 @@ check('interval defaults to 15s', numberInputs[0]?.value, 15)
 check('volume defaults to 60%', inputs.find(p => p.type === 'range')?.value, 0.6)
 
 const selects = find(tree, n => n.type === 'select')
-check('sound picker present', selects.length, 1)
-check('offers 4 sounds (3 built-in + custom)', selects[0].children.length, 4)
+check('sound and power-action pickers present', selects.length, 2)
+const soundSelect = find(find(tree, n => n.props?.['data-module'] === 'alert')[0], n => n.type === 'select')[0]
+check('offers 4 sounds (3 built-in + custom)', soundSelect.children.length, 4)
+const powerSelect = find(tree, n => n.props?.['data-role'] === 'turnend-power-action')[0]
+check('offers 3 power actions (shutdown/sleep/hibernate)', powerSelect.children.length, 3)
 
 const buttons = find(tree, n => n.type === 'button').map(n => n.children[0])
 check('has a preview button', buttons.includes('试听'), true)
@@ -710,12 +741,19 @@ const explorer = mount(byId['powertoys:explorer'].component, {
 const reload = mount(byId['powertoys:reload'].component, {})
 
 check('ExplorerButton renders when enabled', find(explorer.tree, n => n.type === 'button').length, 1)
-const reloadNodes = find(reload.tree, n => n.type === 'button')
-check('ReloadButton renders one icon button', reloadNodes.length, 1)
-check('ReloadButton class is dsh-powertoys-icon', reloadNodes[0].props.className, 'dsh-powertoys-icon')
-check('does not reload until clicked', host.getReloadCalls(), 0)
-reloadNodes[0].props.onClick()
-check('clicking ReloadButton reloads the document', host.getReloadCalls(), 1)
+const reloadTrigger = find(reload.tree, n => n.props?.['data-role'] === 'reload-menu-trigger')
+check('ReloadButton renders one trigger icon button initially', reloadTrigger.length, 1)
+check('ReloadButton class is dsh-powertoys-icon', reloadTrigger[0].props.className, 'dsh-powertoys-icon')
+check('does not reload until menu item clicked', host.getReloadCalls(), 0)
+reloadTrigger[0].props.onClick()
+await host.flush()
+check('clicking ReloadButton opens Liquid Glass dropdown menu',
+  find(reload.tree, n => n.props?.['data-role'] === 'reload-menu').length, 1)
+find(reload.tree, n => n.props?.['data-role'] === 'reload-action-refresh')[0].props.onClick()
+check('clicking 刷新页面 in dropdown reloads the document', host.getReloadCalls(), 1)
+// Close dropdown so button-count checks below reflect closed state.
+find(reload.tree, n => n.props?.['data-role'] === 'reload-menu-trigger')[0].props.onClick()
+await host.flush()
 
 getModuleCheckbox(settings.tree, 'explorer').props.onChange({ target: { checked: false } })
 await flush()
@@ -1212,6 +1250,123 @@ console.log('\nturn-end reminder & shutdown:')
   check('standalone settings mount with turnEnd disabled re-hydrates cancel button',
     find(standalonePanel.tree, n => n.props?.['data-role'] === 'turnend-settings-cancel-shutdown').length, 1)
   standalonePanel.unmount()
+}
+
+// 7e. Composer quick toggles (Liquid Glass popover opens ONLY on OFF -> ON),
+// hibernate capability disabling, and Reload menu 2-step confirmation (Desktop vs Web).
+console.log('\ncomposer Liquid Glass switches & reload lifecycle menu:')
+{
+  const lifecyclePosts = []
+  const hiberHost = loadPlugin({}, {
+    fetchHandler: async (url, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (String(url).includes('lifecycle')) {
+        if (method === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              platform: 'win32',
+              mode: 'web',
+              capabilities: {
+                reload: { supported: true, reason: '' },
+                restart: { supported: false, reason: '仅桌面端支持一键重启' },
+                quit: { supported: true, reason: '' },
+              },
+            }),
+          }
+        }
+        lifecyclePosts.push(JSON.parse(init.body))
+        return { ok: true, status: 200, json: async () => ({ ok: true, dryRun: true, message: '演练拦截' }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          platform: 'win32',
+          supported: true,
+          capabilities: {
+            shutdown: { supported: true, reason: '' },
+            sleep: { supported: true, reason: '' },
+            hibernate: { supported: false, reason: '未检测到 C:\\hiberfil.sys，系统尚未启用休眠' },
+          },
+          scheduled: null,
+        }),
+      }
+    },
+  })
+  const composer = hiberHost.mount(hiberHost.byId['powertoys:composer-turnend'].component, {})
+  const panel = hiberHost.mount(hiberHost.byId['powertoys'].component, { close() {} })
+  await hiberHost.flush()
+
+  // (a) Bell switch OFF -> ON arms & opens Liquid Glass popover; ON -> OFF disarms without popover.
+  check('alert popover starts closed',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-popover').length, 0)
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-btn')[0].props.onClick()
+  await hiberHost.flush()
+  check('OFF -> ON click arms alert',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-btn')[0].props['data-armed'], 'true')
+  check('OFF -> ON click opens Liquid Glass alert popover',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-popover').length, 1)
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-alert-interval')[0].props.onChange({ target: { value: '25' } })
+  await hiberHost.flush()
+  check('composer interval change syncs to Settings store',
+    find(panel.tree, n => n.type === 'input' && n.props.type === 'number')[2].props.value, 25)
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-btn')[0].props.onClick()
+  await hiberHost.flush()
+  check('ON -> OFF click disarms alert without popover',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-popover').length, 0)
+  check('alert switch shows armed=false after second click',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-alert-btn')[0].props['data-armed'], 'false')
+
+  // (b) Power switch OFF -> ON opens Liquid Glass power popover & disables hibernate when hiberfil.sys missing.
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-power-btn')[0].props.onClick()
+  await hiberHost.flush()
+  check('power OFF -> ON opens Liquid Glass power popover',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-power-popover').length, 1)
+  const hiberOpt = find(composer.tree, n => n.type === 'option' && n.props?.value === 'hibernate')[0]
+  check('hibernate option disabled when hiberfil.sys missing', hiberOpt.props.disabled, true)
+  check('power popover omits redundant hibernate hint banner',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-hibernate-hint').length, 0)
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-power-action')[0].props.onChange({ target: { value: 'sleep' } })
+  await hiberHost.flush()
+  check('selecting sleep in composer syncs to Settings dropdown',
+    find(panel.tree, n => n.props?.['data-role'] === 'turnend-power-action')[0].props.value, 'sleep')
+
+  // (c) Reload dropdown in Web mode: restart disabled, quit requires 2-step confirm.
+  const webReload = hiberHost.mount(hiberHost.byId['powertoys:reload'].component, {})
+  await hiberHost.flush()
+  find(webReload.tree, n => n.props?.['data-role'] === 'reload-menu-trigger')[0].props.onClick()
+  await hiberHost.flush()
+  check('web mode disables 重启 DSH menu item',
+    find(webReload.tree, n => n.props?.['data-role'] === 'reload-action-restart')[0].props.disabled, true)
+  find(webReload.tree, n => n.props?.['data-role'] === 'reload-action-quit')[0].props.onClick()
+  await hiberHost.flush()
+  check('first click on 关闭 DSH enters 2-step confirm without posting', lifecyclePosts.length, 0)
+  check('quit item highlights data-confirm="true"',
+    find(webReload.tree, n => n.props?.['data-role'] === 'reload-action-quit')[0].props['data-confirm'], 'true')
+  find(webReload.tree, n => n.props?.['data-role'] === 'reload-action-quit')[0].props.onClick()
+  await hiberHost.flush()
+  check('second click on 关闭 DSH posts { action: "quit" }', lifecyclePosts[0]?.action, 'quit')
+
+  webReload.unmount()
+  composer.unmount()
+  panel.unmount()
+
+  // (d) 404 stale host (client updated via reload/HMR before DSH host restarted)
+  // reports honest "需重启生效" instead of mislabeling Desktop as Web mode.
+  const staleHost = loadPlugin({}, {
+    fetchHandler: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  })
+  const staleReload = staleHost.mount(staleHost.byId['powertoys:reload'].component, {})
+  await staleHost.flush()
+  find(staleReload.tree, n => n.props?.['data-role'] === 'reload-menu-trigger')[0].props.onClick()
+  await staleHost.flush()
+  check('404 stale host labels badge as 需重启生效',
+    find(staleReload.tree, n => n.props?.className === 'dsh-powertoys-glass-pill')[0].children[0], '需重启生效')
+  check('404 stale host disables restart and quit with restart hint',
+    find(staleReload.tree, n => n.props?.['data-role'] === 'reload-action-quit')[0].props.disabled, true)
+  staleReload.unmount()
 }
 
 /* ==================================================================== */

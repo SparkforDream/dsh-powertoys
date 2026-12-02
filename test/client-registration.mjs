@@ -180,6 +180,7 @@ for (const entry of registrations) {
 
 console.log('\nassertions:')
 check('header utilities entries', names.filter(n => n === 'conversation.session.header.utilities').length, 4)
+check('composer right entries', names.filter(n => n === 'conversation.input.right').length, 1)
 check('overlay entries', names.filter(n => n === 'shell.overlay').length, 3)
 check('settings section entries', names.filter(n => n === 'settings.section').length, 1)
 check('no duplicate ids', ids.length - new Set(ids).size, 0)
@@ -206,6 +207,7 @@ const expectedIds = [
   'powertoys:find-bar',
   'powertoys:alert',
   'powertoys:turnend',
+  'powertoys:composer-turnend',
   'powertoys',
 ]
 check('all 6 modular features + settings slots registered', expectedIds.every(id => ids.includes(id)), true)

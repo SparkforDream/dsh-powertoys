@@ -9,6 +9,7 @@ export const FIND_BAR_ID = 'powertoys:find-bar'
 export const RELOAD_ID = 'powertoys:reload'
 export const ALERT_ID = 'powertoys:alert'
 export const TURNEND_ID = 'powertoys:turnend'
+export const COMPOSER_TURNEND_ID = 'powertoys:composer-turnend'
 export const STYLE_ID = 'dsh-powertoys-style'
 export const PANEL_ID = 'dsh-powertoys-panel'
 export const FIND_OPEN_EVENT = 'dsh-powertoys:find-open'
@@ -57,8 +58,8 @@ export const MODULES = [
   {
     id: 'reload',
     slotId: RELOAD_ID,
-    title: '刷新页面按钮',
-    description: '在会话顶部添加一键刷新按钮，用于重新拉取页面文档与最新插件清单。',
+    title: '刷新与控制菜单',
+    description: '在会话顶部添加快捷控制菜单，支持刷新页面、重启 DSH（桌面端）与关闭 DSH。',
     defaultEnabled: true,
   },
   {
@@ -71,8 +72,8 @@ export const MODULES = [
   {
     id: 'turnEnd',
     slotId: TURNEND_ID,
-    title: '本轮结束提醒与自动关机',
-    description: '本轮输出全部完成后响一次，并可设置隔几秒重复提醒；也可让机器在本轮结束后关机。每次触发后自动关闭，需手动再次开启。',
+    title: '本轮结束提醒与电源动作',
+    description: '支持在输入框快捷开关或设置页开启：本轮输出完成后响铃提醒，或延迟执行关机、睡眠、休眠。每次触发后自动复位。',
     defaultEnabled: true,
   },
 ]

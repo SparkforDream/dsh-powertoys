@@ -19,6 +19,18 @@ import { useEffect, useState } from '../react.js'
  * trigger you must switch it back on yourself.
  * ------------------------------------------------------------------ */
 
+export const POWER_ACTION_LABELS = {
+  shutdown: '关机',
+  sleep: '睡眠',
+  hibernate: '休眠',
+}
+
+export const DEFAULT_POWER_CAPABILITIES = {
+  shutdown: { supported: true, reason: '' },
+  sleep: { supported: true, reason: '' },
+  hibernate: { supported: true, reason: '' },
+}
+
 export const DEFAULT_TURN_END = {
   alertArmed: false,
   alertRepeat: true,
@@ -26,6 +38,7 @@ export const DEFAULT_TURN_END = {
   alertMaxSeconds: 600,
   shutdownArmed: false,
   shutdownDelaySec: 60,
+  powerAction: 'shutdown',
 }
 
 export function sanitizeTurnEnd(raw) {
@@ -43,6 +56,9 @@ export function sanitizeTurnEnd(raw) {
   if (Number.isFinite(raw.shutdownDelaySec)) {
     out.shutdownDelaySec = Math.min(3600, Math.max(10, Math.round(raw.shutdownDelaySec)))
   }
+  if (raw.powerAction === 'shutdown' || raw.powerAction === 'sleep' || raw.powerAction === 'hibernate') {
+    out.powerAction = raw.powerAction
+  }
   return out
 }
 
@@ -52,18 +68,40 @@ function createTurnEndStore() {
   let notice = { tone: '', text: '' }
   let alarm = null
   let shutdown = null
+  let capabilities = {
+    shutdown: { ...DEFAULT_POWER_CAPABILITIES.shutdown },
+    sleep: { ...DEFAULT_POWER_CAPABILITIES.sleep },
+    hibernate: { ...DEFAULT_POWER_CAPABILITIES.hibernate },
+  }
   const listeners = new Set()
   const emit = () => {
     for (const listener of [...listeners]) listener()
   }
   return {
-    getSnapshot: () => ({ value, busy, notice, alarm, shutdown }),
+    getSnapshot: () => ({ value, busy, notice, alarm, shutdown, capabilities }),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
     set(patch) {
-      value = sanitizeTurnEnd({ ...value, ...patch })
+      const next = sanitizeTurnEnd({ ...value, ...patch })
+      if (next.powerAction === 'hibernate' && capabilities.hibernate.supported === false) {
+        next.powerAction = 'shutdown'
+      }
+      value = next
+      emit()
+    },
+    setCapabilities(nextCaps) {
+      if (typeof nextCaps !== 'object' || nextCaps === null) return
+      const merged = {
+        shutdown: nextCaps.shutdown ? { supported: Boolean(nextCaps.shutdown.supported), reason: String(nextCaps.shutdown.reason ?? '') } : capabilities.shutdown,
+        sleep: nextCaps.sleep ? { supported: Boolean(nextCaps.sleep.supported), reason: String(nextCaps.sleep.reason ?? '') } : capabilities.sleep,
+        hibernate: nextCaps.hibernate ? { supported: Boolean(nextCaps.hibernate.supported), reason: String(nextCaps.hibernate.reason ?? '') } : capabilities.hibernate,
+      }
+      capabilities = merged
+      if (value.powerAction === 'hibernate' && merged.hibernate.supported === false) {
+        value = { ...value, powerAction: 'shutdown' }
+      }
       emit()
     },
     /** Set the transient "正在请求…" label and the last result line. */

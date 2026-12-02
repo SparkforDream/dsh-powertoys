@@ -1,10 +1,13 @@
 /**
- * Module ⑥: Non-persistent turn-end alarm and delayed Windows auto-shutdown (`turnEnd`).
+ * Module ⑥: Non-persistent turn-end alarm and delayed Windows power actions (`turnEnd`).
+ * Includes the frame-wide `TurnEndRuntime` overlay AND the `TurnEndComposerControls`
+ * quick switches (with Liquid Glass popovers) mounted inside the chat composer bar.
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { BellIcon, PowerIcon } from '../icons.js'
 import { playAlert } from '../audio.js'
-import { useFeatureEnabled, useNotifyConfig } from '../stores/config.js'
-import { turnEndStore, useTurnEnd } from '../stores/turn-end.js'
+import { BUILTIN_SOUNDS, notifyStore, useFeatureEnabled, useNotifyConfig } from '../stores/config.js'
+import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from '../stores/turn-end.js'
 
 /**
  * Watch one Session's `running` flag and act once when it falls to false.
@@ -21,12 +24,19 @@ import { turnEndStore, useTurnEnd } from '../stores/turn-end.js'
  * @param root0 - standard overlay props.
  * @param root0.useSessionStatus - per-Session running/pending snapshot.
  */
+function powerActionLabel(action) {
+  return POWER_ACTION_LABELS[action] ?? '关机'
+}
+
 export async function rehydrateShutdownFromHost() {
   try {
     const res = await fetch('powertoys/shutdown')
     if (!res.ok) return null
     const body = await res.json().catch(() => null)
     if (body === null) return null
+    if (body.capabilities && typeof body.capabilities === 'object') {
+      turnEndStore.setCapabilities(body.capabilities)
+    }
     if (body.scheduled && typeof body.scheduled.at === 'number' && body.scheduled.at > Date.now()) {
       turnEndStore.setShutdown(body.scheduled)
       return body.scheduled
@@ -38,7 +48,9 @@ export async function rehydrateShutdownFromHost() {
 }
 
 export async function cancelShutdownOnHost() {
-  turnEndStore.setStatus('cancel', { tone: '', text: '正在取消自动关机…' })
+  const currentAction = turnEndStore.getSnapshot().shutdown?.action ?? turnEndStore.getSnapshot().value.powerAction
+  const label = powerActionLabel(currentAction)
+  turnEndStore.setStatus('cancel', { tone: '', text: `正在取消自动${label}…` })
   try {
     const response = await fetch('powertoys/shutdown', {
       method: 'POST',
@@ -51,15 +63,15 @@ export async function cancelShutdownOnHost() {
       turnEndStore.setStatus('', {
         tone: 'warn',
         text: body.message === undefined || body.message === ''
-          ? `取消关机失败（HTTP ${response.status}）`
-          : `取消关机失败：${body.message}`,
+          ? `取消${label}失败（HTTP ${response.status}）`
+          : `取消${label}失败：${body.message}`,
       })
       return
     }
     turnEndStore.setShutdown(null)
-    turnEndStore.setStatus('', { tone: '', text: '已取消自动关机。' })
+    turnEndStore.setStatus('', { tone: '', text: `已取消自动${label}。` })
   } catch (error) {
-    turnEndStore.setStatus('', { tone: 'warn', text: `取消关机失败：${String(error?.message ?? error)}` })
+    turnEndStore.setStatus('', { tone: 'warn', text: `取消${label}失败：${String(error?.message ?? error)}` })
   }
 }
 
@@ -130,51 +142,61 @@ export function TurnEndRuntime({ useSessionStatus }) {
     return () => clearInterval(timer)
   }, [shutdown])
 
-  const requestShutdown = useCallback(async delaySeconds => {
-    turnEndStore.setStatus('shutdown', { tone: '', text: `正在请求关机（延迟 ${delaySeconds} 秒）…` })
+  const requestShutdown = useCallback(async (delaySeconds, action = 'shutdown') => {
+    const label = powerActionLabel(action)
+    turnEndStore.setStatus('shutdown', { tone: '', text: `正在请求${label}（延迟 ${delaySeconds} 秒）…` })
     try {
       const response = await fetch('powertoys/shutdown', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ delaySeconds }),
+        body: JSON.stringify({ delaySeconds, action }),
       })
       const body = await response.json().catch(() => ({}))
+      if (body.capabilities && typeof body.capabilities === 'object') {
+        turnEndStore.setCapabilities(body.capabilities)
+      }
       if (!response.ok) {
         turnEndStore.setStatus('', {
           tone: 'warn',
           text: body.message === undefined
-            ? `关机请求失败（HTTP ${response.status}）`
-            : `关机请求失败：${body.message}`,
+            ? `${label}请求失败（HTTP ${response.status}）`
+            : `${label}请求失败：${body.message}`,
         })
         return
       }
       if (body.dryRun === true || body.disabled === true) {
+        const previewCmd = typeof body.command === 'string' ? body.command : 'shutdown'
         const previewArgv = Array.isArray(body.argv) ? body.argv : []
         const previewDelay = Number.isFinite(body.delaySeconds) ? body.delaySeconds : delaySeconds
+        const previewAction = typeof body.action === 'string' ? body.action : action
         turnEndStore.setShutdown({
           at: null,
+          action: previewAction,
           delaySeconds: previewDelay,
           dryRun: true,
+          command: previewCmd,
           argv: previewArgv,
           message: typeof body.message === 'string' ? body.message : '',
         })
         turnEndStore.setStatus('', {
           tone: '',
-          text: `演练模式：未执行真实关机（模拟命令：shutdown ${previewArgv.join(' ')}）。`,
+          text: `演练模式：未执行真实${powerActionLabel(previewAction)}（模拟命令：${previewCmd} ${previewArgv.join(' ')}）。`,
         })
         return
       }
       const scheduled = body.scheduled && typeof body.scheduled.at === 'number'
-        ? body.scheduled
-        : { at: Date.now() + delaySeconds * 1000, delaySeconds }
+        ? { action, ...body.scheduled }
+        : { at: Date.now() + delaySeconds * 1000, delaySeconds, action }
       turnEndStore.setShutdown(scheduled)
       setNowMs(Date.now())
+      const schedLabel = powerActionLabel(scheduled.action)
+      const cancelTip = scheduled.action === 'shutdown' ? '可点击弹窗或运行 shutdown /a 取消' : '可点击弹窗立即取消'
       turnEndStore.setStatus('', {
         tone: '',
-        text: `已安排在 ${scheduled.delaySeconds ?? delaySeconds} 秒后关机，可点击弹窗或运行 shutdown /a 取消。`,
+        text: `已安排在 ${scheduled.delaySeconds ?? delaySeconds} 秒后${schedLabel}，${cancelTip}。`,
       })
     } catch (error) {
-      turnEndStore.setStatus('', { tone: 'warn', text: `关机请求失败：${String(error?.message ?? error)}` })
+      turnEndStore.setStatus('', { tone: 'warn', text: `${label}请求失败：${String(error?.message ?? error)}` })
     }
   }, [])
 
@@ -233,7 +255,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
 
     if (state.shutdownArmed) {
       turnEndStore.disarm('shutdown')
-      void requestShutdown(state.shutdownDelaySec)
+      void requestShutdown(state.shutdownDelaySec, state.powerAction)
     }
     return undefined
   }, [enabled, runningBits, requestShutdown, stopRepeat])
@@ -256,8 +278,11 @@ export function TurnEndRuntime({ useSessionStatus }) {
     armedParts.push(turnEnd.alertRepeat ? `完成后每 ${turnEnd.alertIntervalSec}s 响铃` : '完成后响铃')
   }
   if (turnEnd.shutdownArmed) {
-    armedParts.push(`完成后 ${turnEnd.shutdownDelaySec}s 关机`)
+    armedParts.push(`完成后 ${turnEnd.shutdownDelaySec}s ${powerActionLabel(turnEnd.powerAction)}`)
   }
+
+  const activePowerAction = shutdown?.action ?? turnEnd.powerAction
+  const activePowerLabel = powerActionLabel(activePowerAction)
 
   return React.createElement('div', {
     className: 'dsh-powertoys-toast-stack',
@@ -303,11 +328,11 @@ export function TurnEndRuntime({ useSessionStatus }) {
           'data-role': 'turnend-dryrun-dialog',
         },
           React.createElement('div', { className: 'dsh-powertoys-alarm-head' },
-            React.createElement('span', { className: 'dsh-powertoys-alarm-title' }, '关机演练已触发（未真实关机）'),
+            React.createElement('span', { className: 'dsh-powertoys-alarm-title' }, `${activePowerLabel}演练已触发（未真实执行）`),
             React.createElement('span', { className: 'dsh-powertoys-alarm-badge' }, 'DRY RUN'),
           ),
           React.createElement('div', { className: 'dsh-powertoys-alarm-desc' },
-            `已拦截真实关机，模拟命令：shutdown ${(shutdown.argv ?? []).join(' ')}`),
+            `已拦截真实${activePowerLabel}，模拟命令：${shutdown.command ?? 'shutdown'} ${(shutdown.argv ?? []).join(' ')}`),
           React.createElement('div', { className: 'dsh-powertoys-alarm-actions' },
             React.createElement('button', {
               type: 'button',
@@ -321,16 +346,18 @@ export function TurnEndRuntime({ useSessionStatus }) {
         : React.createElement('div', {
           className: 'dsh-powertoys-alarm-card',
           role: 'alertdialog',
-          'aria-label': '自动关机倒计时',
+          'aria-label': `自动${activePowerLabel}倒计时`,
           'data-kind': 'shutdown',
           'data-role': 'turnend-shutdown-dialog',
         },
           React.createElement('div', { className: 'dsh-powertoys-alarm-head' },
-            React.createElement('span', { className: 'dsh-powertoys-alarm-title' }, '即将自动关机'),
+            React.createElement('span', { className: 'dsh-powertoys-alarm-title' }, `即将自动${activePowerLabel}`),
             React.createElement('span', { className: 'dsh-powertoys-alarm-badge' }, `${remainingSec} 秒`),
           ),
           React.createElement('div', { className: 'dsh-powertoys-alarm-desc' },
-            `本轮输出已完成，系统将在 ${remainingSec} 秒后关机。点击下方按钮或运行 shutdown /a 可立即取消。`),
+            activePowerAction === 'shutdown'
+              ? `本轮输出已完成，系统将在 ${remainingSec} 秒后关机。点击下方按钮或运行 shutdown /a 可立即取消。`
+              : `本轮输出已完成，系统将在 ${remainingSec} 秒后进入${activePowerLabel}。点击下方按钮可立即取消。`),
           React.createElement('div', { className: 'dsh-powertoys-alarm-actions' },
             React.createElement('button', {
               type: 'button',
@@ -339,7 +366,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
               'data-role': 'turnend-shutdown-cancel',
               disabled: busy === 'cancel',
               onClick: () => { void cancelShutdownOnHost() },
-            }, busy === 'cancel' ? '正在取消…' : '立即取消关机'),
+            }, busy === 'cancel' ? '正在取消…' : `立即取消${activePowerLabel}`),
           ),
         ),
 
@@ -361,6 +388,276 @@ export function TurnEndRuntime({ useSessionStatus }) {
           'data-role': 'turnend-armed-cancel',
           onClick: () => turnEndStore.disarm('all'),
         }, '×'),
+      ),
+  )
+}
+
+/**
+ * Composer-bar quick switches for `turnEnd` (mounted in `conversation.input.right`).
+ *
+ * Clicking a switch from OFF -> ON arms it immediately and opens a Liquid Glass
+ * secondary popover to fine-tune parameters; clicking ON -> OFF disarms directly
+ * without popping up the menu.
+ */
+export function TurnEndComposerControls() {
+  const enabled = useFeatureEnabled('turnEnd')
+  const notifyConfig = useNotifyConfig()
+  const { value: turnEnd, busy, shutdown, capabilities } = useTurnEnd()
+  const [openPopover, setOpenPopover] = useState(null)
+  const wrapRef = useRef(null)
+
+  // Close popover on click-outside or Escape (keeps armed switches intact).
+  useEffect(() => {
+    if (openPopover === null) return undefined
+    const onPointerDown = event => {
+      if (wrapRef.current !== null && !wrapRef.current.contains(event.target)) {
+        setOpenPopover(null)
+      }
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setOpenPopover(null)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openPopover])
+
+  // Close popover if the module itself is switched off.
+  useEffect(() => {
+    if (!enabled) setOpenPopover(null)
+  }, [enabled])
+
+  const onToggleAlert = useCallback(() => {
+    if (!turnEnd.alertArmed) {
+      turnEndStore.set({ alertArmed: true })
+      setOpenPopover('alert')
+    } else {
+      turnEndStore.set({ alertArmed: false })
+      setOpenPopover(prev => (prev === 'alert' ? null : prev))
+    }
+  }, [turnEnd.alertArmed])
+
+  const onTogglePower = useCallback(() => {
+    if (!turnEnd.shutdownArmed) {
+      turnEndStore.set({ shutdownArmed: true })
+      setOpenPopover('power')
+      void rehydrateShutdownFromHost()
+    } else {
+      turnEndStore.set({ shutdownArmed: false })
+      setOpenPopover(prev => (prev === 'power' ? null : prev))
+    }
+  }, [turnEnd.shutdownArmed])
+
+  if (!enabled) return null
+
+  const powerLabel = powerActionLabel(turnEnd.powerAction)
+  const hibernateSupported = capabilities?.hibernate?.supported !== false
+  const sleepSupported = capabilities?.sleep?.supported !== false
+  const shutdownSupported = capabilities?.shutdown?.supported !== false
+  const hasLiveShutdown = shutdown !== null && shutdown.dryRun !== true
+
+  return React.createElement('div', {
+    ref: wrapRef,
+    className: 'dsh-powertoys-composer-group',
+    'data-role': 'composer-turnend-controls',
+  },
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-composer-btn',
+      title: turnEnd.alertArmed
+        ? (turnEnd.alertRepeat ? `本轮完成后每 ${turnEnd.alertIntervalSec}s 响铃（点击关闭）` : '本轮完成后响铃一次（点击关闭）')
+        : '本轮完成后响铃提醒（开启并设置参数）',
+      'aria-label': '本轮完成后响铃开关',
+      'aria-pressed': turnEnd.alertArmed ? 'true' : 'false',
+      'data-role': 'composer-turnend-alert-btn',
+      'data-armed': turnEnd.alertArmed ? 'true' : 'false',
+      onClick: onToggleAlert,
+    },
+      React.createElement(BellIcon),
+      turnEnd.alertArmed ? React.createElement('span', { className: 'dsh-powertoys-composer-dot', 'aria-hidden': 'true' }) : null,
+    ),
+
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-composer-btn',
+      title: turnEnd.shutdownArmed
+        ? `本轮完成后 ${turnEnd.shutdownDelaySec}s ${powerLabel}（点击关闭）`
+        : `本轮完成后自动${powerLabel}（开启并设置参数）`,
+      'aria-label': '本轮完成后电源动作开关',
+      'aria-pressed': turnEnd.shutdownArmed ? 'true' : 'false',
+      'data-role': 'composer-turnend-power-btn',
+      'data-armed': turnEnd.shutdownArmed ? 'true' : 'false',
+      'data-danger': 'true',
+      onClick: onTogglePower,
+    },
+      React.createElement(PowerIcon),
+      turnEnd.shutdownArmed ? React.createElement('span', { className: 'dsh-powertoys-composer-dot', 'aria-hidden': 'true' }) : null,
+    ),
+
+    openPopover !== 'alert'
+      ? null
+      : React.createElement('div', {
+        className: 'dsh-powertoys-glass-popover dsh-powertoys-composer-popover',
+        role: 'dialog',
+        'aria-label': '本轮结束响铃设置',
+        'data-role': 'composer-turnend-alert-popover',
+      },
+        React.createElement('div', { className: 'dsh-powertoys-glass-head' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '本轮结束响铃'),
+          React.createElement('span', { className: 'dsh-powertoys-glass-pill', 'data-tone': 'accent' }, '已待命'),
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-glass-close',
+            'aria-label': '收起面板',
+            onClick: () => setOpenPopover(null),
+          }, '×'),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '重复提醒'),
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              type: 'checkbox',
+              'aria-label': '重复提醒',
+              'data-role': 'composer-alert-repeat',
+              checked: turnEnd.alertRepeat,
+              onChange: event => turnEndStore.set({ alertRepeat: event.target.checked }),
+            }),
+            React.createElement('span', {
+              className: 'dsh-powertoys-switch-track',
+              'aria-hidden': 'true',
+            }),
+          ),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '响铃间隔'),
+          React.createElement('div', { className: 'dsh-powertoys-glass-ctrl' },
+            React.createElement('input', {
+              type: 'number', min: 3, max: 600, step: 1,
+              'data-role': 'composer-alert-interval',
+              value: turnEnd.alertIntervalSec,
+              disabled: !turnEnd.alertRepeat,
+              onChange: event => {
+                const value = Number(event.target.value)
+                if (Number.isFinite(value)) turnEndStore.set({ alertIntervalSec: value })
+              },
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-num' }, '秒'),
+          ),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '最长重复'),
+          React.createElement('div', { className: 'dsh-powertoys-glass-ctrl' },
+            React.createElement('input', {
+              type: 'number', min: 0, max: 7200, step: 30,
+              'data-role': 'composer-alert-max',
+              value: turnEnd.alertMaxSeconds,
+              disabled: !turnEnd.alertRepeat,
+              onChange: event => {
+                const value = Number(event.target.value)
+                if (Number.isFinite(value)) turnEndStore.set({ alertMaxSeconds: value })
+              },
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-num' }, '秒'),
+          ),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '提示音'),
+          React.createElement('div', { className: 'dsh-powertoys-glass-ctrl' },
+            React.createElement('select', {
+              'data-role': 'composer-alert-sound',
+              value: notifyConfig.sound,
+              onChange: event => notifyStore.set({ sound: event.target.value }),
+            },
+              ...BUILTIN_SOUNDS.map(s => React.createElement('option', { key: s.id, value: s.id }, s.label)),
+              React.createElement('option', { value: 'file', disabled: notifyConfig.fileName === '' },
+                notifyConfig.fileName === '' ? '自定义（设置页导入）' : `自定义：${notifyConfig.fileName}`),
+            ),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-glass-mini-btn',
+              onClick: () => playAlert(notifyConfig),
+            }, '试听'),
+          ),
+        ),
+      ),
+
+    openPopover !== 'power'
+      ? null
+      : React.createElement('div', {
+        className: 'dsh-powertoys-glass-popover dsh-powertoys-composer-popover',
+        role: 'dialog',
+        'aria-label': '本轮结束电源动作设置',
+        'data-role': 'composer-turnend-power-popover',
+      },
+        React.createElement('div', { className: 'dsh-powertoys-glass-head' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '本轮结束电源'),
+          React.createElement('span', { className: 'dsh-powertoys-glass-pill', 'data-tone': 'danger' }, '已待命'),
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-glass-close',
+            'aria-label': '收起面板',
+            onClick: () => setOpenPopover(null),
+          }, '×'),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '执行动作'),
+          React.createElement('div', { className: 'dsh-powertoys-glass-ctrl' },
+            React.createElement('select', {
+              'data-role': 'composer-power-action',
+              value: turnEnd.powerAction,
+              onChange: event => turnEndStore.set({ powerAction: event.target.value }),
+            },
+              React.createElement('option', { value: 'shutdown', disabled: !shutdownSupported }, '关机'),
+              React.createElement('option', { value: 'sleep', disabled: !sleepSupported }, '睡眠'),
+              React.createElement('option', { value: 'hibernate', disabled: !hibernateSupported },
+                hibernateSupported ? '休眠' : '休眠（系统未启用）'),
+            ),
+          ),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '反悔延迟'),
+          React.createElement('div', { className: 'dsh-powertoys-glass-ctrl' },
+            React.createElement('input', {
+              type: 'number', min: 10, max: 3600, step: 10,
+              'data-role': 'composer-power-delay',
+              value: turnEnd.shutdownDelaySec,
+              onChange: event => {
+                const value = Number(event.target.value)
+                if (Number.isFinite(value)) turnEndStore.set({ shutdownDelaySec: value })
+              },
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-num' }, '秒'),
+          ),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-presets' },
+          ...[30, 60, 180].map(sec => React.createElement('button', {
+            key: sec,
+            type: 'button',
+            className: 'dsh-powertoys-glass-chip',
+            'data-active': turnEnd.shutdownDelaySec === sec ? 'true' : 'false',
+            onClick: () => turnEndStore.set({ shutdownDelaySec: sec }),
+          }, `${sec}s`)),
+        ),
+
+        !hasLiveShutdown
+          ? null
+          : React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-alarm-btn',
+            'data-danger': 'true',
+            disabled: busy === 'cancel',
+            onClick: () => { void cancelShutdownOnHost() },
+          }, busy === 'cancel' ? '正在取消…' : `立即取消当前${powerActionLabel(shutdown.action)}`),
       ),
   )
 }

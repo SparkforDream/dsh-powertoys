@@ -8,7 +8,9 @@
  *
  * Usage: node test/shutdown-route.mjs
  */
-import { apply, registerShutdownRoute } from '../lib/index.js'
+import { apply, registerLifecycleRoute, registerShutdownRoute } from '../lib/index.js'
+import { detectLifecycleInfo } from '../lib/host/lifecycle.js'
+import { detectPowerCapabilities } from '../lib/host/shutdown.js'
 
 let failures = 0
 function check(label, actual, expected) {
@@ -21,10 +23,11 @@ function check(label, actual, expected) {
 
 const spawnCalls = []
 let spawnExit = 0
-const fakeSpawn = (command, args) => {
-  spawnCalls.push({ command, args })
+const fakeSpawn = (command, args, opts) => {
+  spawnCalls.push({ command, args, opts })
   const listeners = {}
   const child = {
+    unref() {},
     on(event, fn) {
       listeners[event] = fn
       if (event === 'exit') queueMicrotask(() => fn(spawnExit))
@@ -34,22 +37,23 @@ const fakeSpawn = (command, args) => {
   return child
 }
 
-/* ---- verify `apply` wires both projection and shutdown route ---- */
+/* ---- verify `apply` wires projection, shutdown route, and lifecycle route ---- */
 
 let projectionRegistered = false
-let applyRoute = null
+const applyRoutes = []
 await apply({
   sessionProjections: { register: async () => { projectionRegistered = true } },
   inject(services, fn) {
     fn({
       connection: { requestRejection: () => undefined },
-      webServer: { register(candidate) { applyRoute = candidate; return () => {} } },
+      webServer: { register(candidate) { applyRoutes.push(candidate.path); return () => {} } },
       effect(fn2) { fn2(); return () => {} },
     })
   },
 })
 check('apply registers projection', projectionRegistered, true)
-check('apply registers shutdown route', applyRoute?.path, '/powertoys/shutdown')
+check('apply registers shutdown route', applyRoutes.includes('/powertoys/shutdown'), true)
+check('apply registers lifecycle route', applyRoutes.includes('/powertoys/lifecycle'), true)
 
 /* ---- capture the route with injected fake spawn ---- */
 
@@ -247,6 +251,167 @@ if (process.platform !== 'win32') {
   }))
   check('a failing shutdown binary is reported as 500', failed.status, 500)
   spawnExit = 0
+}
+
+/* ---- power capabilities (hiberfil.sys) & sleep/hibernate host-timer ---- */
+console.log('\npower capabilities & sleep/hibernate:')
+{
+  const enoent = () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e }
+  const ebusy = () => { const e = new Error('EBUSY'); e.code = 'EBUSY'; throw e }
+  const capsMissing = detectPowerCapabilities({ platform: 'win32', statSync: enoent, env: { SystemDrive: 'C:' } })
+  check('missing hiberfil.sys marks hibernate unsupported', capsMissing.hibernate.supported, false)
+  check('missing hiberfil.sys leaves sleep supported', capsMissing.sleep.supported, true)
+  check('missing hiberfil.sys explains hiberfil.sys', capsMissing.hibernate.reason.includes('hiberfil.sys'), true)
+
+  const capsBusy = detectPowerCapabilities({ platform: 'win32', statSync: ebusy, env: { SystemDrive: 'C:' } })
+  check('kernel-locked hiberfil.sys (EBUSY) marks hibernate supported', capsBusy.hibernate.supported, true)
+
+  const capsPresent = detectPowerCapabilities({ platform: 'win32', statSync: () => ({ size: 1024 }), env: { SystemDrive: 'C:' } })
+  check('present hiberfil.sys marks hibernate supported', capsPresent.hibernate.supported, true)
+
+  let powerRoute = null
+  const powerCtx = {
+    inject(services, fn) {
+      fn({
+        connection: { requestRejection: () => undefined },
+        webServer: { register(c) { powerRoute = c; return () => {} } },
+        effect(fn2) { fn2(); return () => {} },
+      })
+    },
+  }
+  registerShutdownRoute(powerCtx, { spawn: fakeSpawn, platform: 'win32', statSync: enoent, env: { SystemDrive: 'C:' } })
+  const callPower = async req => {
+    const res = makeRes()
+    await powerRoute.handler(req, res)
+    return { status: res.statusCode, body: res.payload ? JSON.parse(res.payload) : null }
+  }
+
+  const getCaps = await callPower(makeReq({ method: 'GET' }))
+  check('GET exposes hibernate.supported=false when hiberfil.sys missing', getCaps.body.capabilities.hibernate.supported, false)
+
+  const badAction = await callPower(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'reboot', delaySeconds: 30 }),
+  }))
+  check('unknown power action rejected with 400', badAction.status, 400)
+
+  const blockedHiber = await callPower(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'hibernate', delaySeconds: 30 }),
+  }))
+  check('hibernate rejected with 409 when hiberfil.sys missing', blockedHiber.status, 409)
+
+  // Sleep uses a host timer: scheduling does not spawn immediately, and cancel
+  // clears the timer cleanly without calling `shutdown /a`.
+  spawnCalls.length = 0
+  const sleepRes = await callPower(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'sleep', delaySeconds: 60 }),
+  }))
+  check('sleep schedule answers 200', sleepRes.status, 200)
+  check('sleep schedule records action="sleep"', sleepRes.body.scheduled?.action, 'sleep')
+  check('sleep schedule does not spawn immediately', spawnCalls.length, 0)
+
+  const cancelSleep = await callPower(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ cancel: true }),
+  }))
+  check('cancelling host-timed sleep answers 200', cancelSleep.status, 200)
+  check('cancelling host-timed sleep does not spawn shutdown /a', spawnCalls.length, 0)
+  check('cancelling sleep clears pending schedule', cancelSleep.body.scheduled, null)
+}
+
+/* ---- lifecycle route (reload/restart/quit) ---- */
+console.log('\nlifecycle route:')
+{
+  const desktopInfo = detectLifecycleInfo({
+    platform: 'win32',
+    execPath: 'D:\\deepseek harness\\DeepSeek Harness.exe',
+    ppid: 12652,
+  })
+  check('detects DeepSeek Harness.exe as desktop mode', desktopInfo.mode, 'desktop')
+  check('desktop mode supports restart', desktopInfo.capabilities.restart.supported, true)
+
+  const webInfo = detectLifecycleInfo({
+    platform: 'win32',
+    execPath: 'C:\\Program Files\\nodejs\\node.exe',
+    ppid: 100,
+  })
+  check('detects node.exe as web mode', webInfo.mode, 'web')
+  check('web mode disables restart', webInfo.capabilities.restart.supported, false)
+
+  // Web mode handler checks: restart -> 409, quit -> calls exit callback.
+  let webRoute = null
+  let exitCode = null
+  registerLifecycleRoute({
+    inject(services, fn) {
+      fn({
+        connection: { requestRejection: () => undefined },
+        webServer: { register(c) { webRoute = c; return () => {} } },
+        effect(fn2) { fn2(); return () => {} },
+      })
+    },
+  }, {
+    platform: 'win32',
+    execPath: 'C:\\Program Files\\nodejs\\node.exe',
+    ppid: 100,
+    delayMs: 1,
+    env: {},
+    exit: code => { exitCode = code },
+  })
+  const callWeb = async req => {
+    const res = makeRes()
+    await webRoute.handler(req, res)
+    return { status: res.statusCode, body: res.payload ? JSON.parse(res.payload) : null }
+  }
+  const webGet = await callWeb(makeReq({ method: 'GET' }))
+  check('lifecycle GET reports web mode', webGet.body.mode, 'web')
+  const webRestart = await callWeb(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'restart' }),
+  }))
+  check('lifecycle POST restart in web mode returns 409', webRestart.status, 409)
+  const webQuit = await callWeb(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'quit' }),
+  }))
+  check('lifecycle POST quit in web mode returns 200', webQuit.status, 200)
+  await new Promise(resolve => setTimeout(resolve, 25))
+  check('web quit triggers graceful exit(0)', exitCode, 0)
+
+  // Desktop mode handler checks: kill switch + real detached PowerShell spawn with env vars.
+  let desktopRoute = null
+  const deskEnv = { DSH_POWERTOYS_NO_LIFECYCLE: '1' }
+  registerLifecycleRoute({
+    inject(services, fn) {
+      fn({
+        connection: { requestRejection: () => undefined },
+        webServer: { register(c) { desktopRoute = c; return () => {} } },
+        effect(fn2) { fn2(); return () => {} },
+      })
+    },
+  }, {
+    platform: 'win32',
+    execPath: 'D:\\deepseek harness\\DeepSeek Harness.exe',
+    ppid: 12652,
+    env: deskEnv,
+    spawn: fakeSpawn,
+  })
+  const callDesk = async req => {
+    const res = makeRes()
+    await desktopRoute.handler(req, res)
+    return { status: res.statusCode, body: res.payload ? JSON.parse(res.payload) : null }
+  }
+  spawnCalls.length = 0
+  const deskBlocked = await callDesk(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'restart' }),
+  }))
+  check('DSH_POWERTOYS_NO_LIFECYCLE=1 turns restart into dryRun', deskBlocked.body.dryRun, true)
+  check('kill switch spawns nothing', spawnCalls.length, 0)
+
+  delete deskEnv.DSH_POWERTOYS_NO_LIFECYCLE
+  const deskRestart = await callDesk(makeReq({
+    method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'restart' }),
+  }))
+  check('desktop restart returns 200', deskRestart.status, 200)
+  check('desktop restart spawns detached powershell helper once', spawnCalls.length, 1)
+  check('desktop restart passes target PID via env', spawnCalls[0]?.opts?.env?.DSH_POWERTOYS_TARGET_PID, '12652')
+  check('desktop restart passes exe path via env (no shell interpolation)',
+    spawnCalls[0]?.opts?.env?.DSH_POWERTOYS_RESTART_EXE, 'D:\\deepseek harness\\DeepSeek Harness.exe')
 }
 
 console.log('')

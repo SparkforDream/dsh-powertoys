@@ -4,6 +4,7 @@
 import {
   ALERT_ID,
   BADGE_ID,
+  COMPOSER_TURNEND_ID,
   EXPLORER_ID,
   FIND_BAR_ID,
   FIND_ID,
@@ -17,7 +18,7 @@ import { ReloadButton } from './modules/reload.js'
 import { FindBar, FindButton, openFindBar, scope_onKeydown } from './modules/find.js'
 import { PowerToysBadge } from './modules/duration.js'
 import { AlertRuntime } from './modules/alert.js'
-import { TurnEndRuntime } from './modules/turn-end.js'
+import { TurnEndComposerControls, TurnEndRuntime } from './modules/turn-end.js'
 import { PowerToysSettings } from './settings.js'
 
 /**
@@ -68,6 +69,11 @@ export function apply(ctx) {
       TurnEndRuntime,
     )
   })
+
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
+    { name: 'conversation.input.right', id: COMPOSER_TURNEND_ID, order: 50 },
+    TurnEndComposerControls,
+  ))
 
   ctx.slots.inject('settings.section', () => ctx.slots.register(
     { name: 'settings.section', id: 'powertoys', order: 88, label: () => 'DSH PowerToys' },

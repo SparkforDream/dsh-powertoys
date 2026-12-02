@@ -22,6 +22,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 // 1. Native Node syntax check on every source & host file.
 const filesToCheck = [
   'lib/index.js',
+  'lib/host/lifecycle.js',
   'lib/host/shutdown.js',
   'lib/host/stats-projection.js',
   'lib/client.js',

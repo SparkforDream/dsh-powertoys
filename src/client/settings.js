@@ -12,7 +12,7 @@ import {
   useFeatures,
   useNotifyConfig,
 } from './stores/config.js'
-import { turnEndStore, useTurnEnd } from './stores/turn-end.js'
+import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from './stores/turn-end.js'
 import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-end.js'
 
 /**
@@ -98,7 +98,14 @@ export function PowerToysSettings() {
     const armed = turnEnd.alertArmed || turnEnd.shutdownArmed
     const activeAlarm = turnEndState.alarm
     const activeShutdown = turnEndState.shutdown
+    const capabilities = turnEndState.capabilities
     const turnEndDisabled = features.turnEnd === false
+    const powerLabel = POWER_ACTION_LABELS[turnEnd.powerAction] ?? '关机'
+    const activePowerLabel = POWER_ACTION_LABELS[activeShutdown?.action ?? turnEnd.powerAction] ?? '关机'
+    const hibernateSupported = capabilities?.hibernate?.supported !== false
+    const sleepSupported = capabilities?.sleep?.supported !== false
+    const shutdownSupported = capabilities?.shutdown?.supported !== false
+    const hibernateReason = capabilities?.hibernate?.reason || '未检测到 hiberfil.sys，系统尚未启用休眠'
     return React.createElement('div', {
       className: 'dsh-powertoys-module-body',
       'data-disabled': turnEndDisabled ? 'true' : 'false',
@@ -198,11 +205,11 @@ export function PowerToysSettings() {
 
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
-          React.createElement('b', null, '本轮结束后关机'),
+          React.createElement('b', null, `本轮结束后${powerLabel}`),
           React.createElement('small', null,
             turnEnd.shutdownArmed
-              ? '已待命，所有运行中会话完成后触发延迟关机并自动复位'
-              : '非持久化单次开关：开一次用一次，触发后弹窗可一键取消'),
+              ? `已待命，所有运行中会话完成后触发延迟${powerLabel}并自动复位`
+              : '非持久化单次开关：开一次用一次，也可在对话框右下角快捷开启'),
         ),
         React.createElement('label', { className: 'dsh-powertoys-check' },
           React.createElement('input', {
@@ -218,8 +225,31 @@ export function PowerToysSettings() {
 
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
-          React.createElement('b', null, '关机延迟'),
-          React.createElement('small', null, '10–3600 秒，留出反悔倒计时窗口'),
+          React.createElement('b', null, '电源动作'),
+          React.createElement('small', null,
+            hibernateSupported
+              ? '可选关机、睡眠或休眠（与对话框快捷菜单同步）'
+              : hibernateReason),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('select', {
+            'data-role': 'turnend-power-action',
+            value: turnEnd.powerAction,
+            disabled: turnEndDisabled,
+            onChange: event => turnEndStore.set({ powerAction: event.target.value }),
+          },
+            React.createElement('option', { value: 'shutdown', disabled: !shutdownSupported }, '关机'),
+            React.createElement('option', { value: 'sleep', disabled: !sleepSupported }, '睡眠'),
+            React.createElement('option', { value: 'hibernate', disabled: !hibernateSupported },
+              hibernateSupported ? '休眠' : '休眠（系统未启用）'),
+          ),
+        ),
+      ),
+
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '反悔延迟'),
+          React.createElement('small', null, '10–3600 秒，留出倒计时取消窗口'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('input', {
@@ -239,8 +269,8 @@ export function PowerToysSettings() {
         ? null
         : React.createElement('div', { className: 'dsh-powertoys-field', 'data-safety': 'true' },
           React.createElement('div', { className: 'dsh-powertoys-field-label' },
-            React.createElement('b', null, '已安排关机'),
-            React.createElement('small', null, '点击可立即中止当前 Windows 关机倒计时'),
+            React.createElement('b', null, `已安排${activePowerLabel}`),
+            React.createElement('small', null, `点击可立即中止当前 Windows ${activePowerLabel}倒计时`),
           ),
           React.createElement('div', { className: 'dsh-powertoys-field-body' },
             React.createElement('button', {
@@ -249,7 +279,7 @@ export function PowerToysSettings() {
               'data-role': 'turnend-settings-cancel-shutdown',
               disabled: turnEndState.busy === 'cancel',
               onClick: () => { void cancelShutdownOnHost() },
-            }, turnEndState.busy === 'cancel' ? '正在取消…' : '立即取消关机'),
+            }, turnEndState.busy === 'cancel' ? '正在取消…' : `立即取消${activePowerLabel}`),
           ),
         ),
 
