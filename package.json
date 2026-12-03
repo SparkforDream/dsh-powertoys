@@ -29,7 +29,8 @@
     "stats"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": ">=0.2.2-0"
   },
   "scripts": {
     "build": "node scripts/build-client.mjs",
