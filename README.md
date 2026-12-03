@@ -10,6 +10,7 @@
   <a href="https://www.npmjs.com/package/dsh-powertoys"><img src="https://img.shields.io/npm/dt/dsh-powertoys?style=flat-square&label=Downloads&color=2ea44f" alt="npm downloads" /></a>
   <img src="https://img.shields.io/badge/Dependencies-Zero-0078D4?style=flat-square" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 20" />
+  <a href="https://space.bilibili.com/178820690"><img src="https://img.shields.io/badge/Bilibili-%E8%A7%86%E9%A2%91%E6%BC%94%E7%A4%BA-fb7299?style=flat-square&logo=bilibili&logoColor=white" alt="Bilibili" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -274,7 +275,8 @@ $env:DSH_POWERTOYS_NO_LIFECYCLE = "1"
 
 ## 反馈与贡献
 
-欢迎在 [GitHub Issues](https://github.com/SparkforDream/dsh-powertoys/issues) 投稿你在 DSH 中遇到的顺手度痛点、新模块点子或体验问题，也欢迎直接提交 PR 一起完善这套百宝箱。
+- **功能投稿与问题反馈**：欢迎在 [GitHub Issues](https://github.com/SparkforDream/dsh-powertoys/issues) 投稿你在 DSH 中遇到的顺手度痛点、新模块点子或体验问题，也欢迎直接提交 PR 一起完善这套百宝箱。
+- **视频演示与更新动态**：各版本功能演示与后续开发动态同步发布在作者的 [B 站个人主页](https://space.bilibili.com/178820690)，欢迎关注或在评论区留言交流。
 
 ## License
 
