@@ -45,6 +45,7 @@ export const MANIFEST = [
   'modules/explorer.js',
   'modules/reload.js',
   'modules/find.js',
+  'modules/export-md.js',
   'modules/duration.js',
   'modules/alert.js',
   'modules/turn-end.js',

@@ -179,7 +179,7 @@ for (const entry of registrations) {
 }
 
 console.log('\nassertions:')
-check('header utilities entries', names.filter(n => n === 'conversation.session.header.utilities').length, 4)
+check('header utilities entries', names.filter(n => n === 'conversation.session.header.utilities').length, 5)
 check('composer right entries', names.filter(n => n === 'conversation.input.right').length, 1)
 check('overlay entries', names.filter(n => n === 'shell.overlay').length, 3)
 check('settings section entries', names.filter(n => n === 'settings.section').length, 1)
@@ -203,6 +203,7 @@ const expectedIds = [
   'powertoys:explorer',
   'powertoys:duration',
   'powertoys:find',
+  'powertoys:export-md',
   'powertoys:reload',
   'powertoys:find-bar',
   'powertoys:alert',
@@ -210,7 +211,7 @@ const expectedIds = [
   'powertoys:composer-turnend',
   'powertoys',
 ]
-check('all 6 modular features + settings slots registered', expectedIds.every(id => ids.includes(id)), true)
+check('all 7 modular features + settings slots registered', expectedIds.every(id => ids.includes(id)), true)
 check('no unexpected registrations', ids.filter(id => !expectedIds.includes(id)).length, 0)
 
 const findShortcut = shortcutRegistrations.find(entry => entry.id === 'powertoys.find')

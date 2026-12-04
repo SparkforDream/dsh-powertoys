@@ -1,10 +1,10 @@
 /**
  * Module ③: In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
  */
-import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
 import { FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT } from '../constants.js'
-import { SearchIcon } from '../icons.js'
-import { isFeatureEnabled, useFeatureEnabled } from '../stores/config.js'
+import { OutlineIcon, SearchIcon } from '../icons.js'
+import { isFeatureEnabled, useFeatureEnabled, useFindPrefs } from '../stores/config.js'
 
 /* ---------------- in-conversation find ---------------- */
 
@@ -212,9 +212,144 @@ function reveal(container, range, smooth) {
   return true
 }
 
+function summarizeOutlineText(el, fallback) {
+  const raw = String(el?.innerText ?? el?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!raw) return fallback
+  return raw.length > 58 ? `${raw.slice(0, 57)}…` : raw
+}
+
+function isNestedInAny(el, accepted) {
+  for (const parent of accepted) {
+    if (parent !== el && typeof parent.contains === 'function' && parent.contains(el)) {
+      return true
+    }
+  }
+  return false
+}
+
+function isInsidePowerToysChrome(el) {
+  if (el === null || el === undefined || typeof el.closest !== 'function') return false
+  return el.closest('.dsh-powertoys-find-wrap, .dsh-powertoys-alarm-card, .dsh-powertoys-tray, .dsh-powertoys-glass-popover') !== null
+}
+
+/**
+ * Scan the active chat column for conversation outline anchors:
+ *   - user questions (`[data-chat-flow-kind="user"]` / `[data-role="user"]`)
+ *   - tool / runtime error cards (`[data-tool-status="error"]` / `[data-error="true"]` / `[role="alert"]`)
+ */
+function collectOutlineItems(root) {
+  if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return []
+  const items = []
+
+  const userEls = []
+  const userCandidates = Array.from(root.querySelectorAll(
+    '[data-chat-flow-kind="user"], [data-role="user"], [data-message-role="user"]',
+  ))
+  for (const el of userCandidates) {
+    if (isInsidePowerToysChrome(el) || isNestedInAny(el, userEls)) continue
+    userEls.push(el)
+    items.push({
+      kind: 'question',
+      index: userEls.length,
+      tag: `#${userEls.length}`,
+      label: summarizeOutlineText(el, `第 ${userEls.length} 轮提问`),
+      el,
+      flowKey: el.getAttribute?.('data-chat-flow-key') || el.getAttribute?.('data-chat-anchor-key') || '',
+    })
+  }
+
+  const errEls = []
+  const errCandidates = Array.from(root.querySelectorAll(
+    '[data-tool-status="error"], [data-status="error"], [data-error="true"], [data-is-error="true"], [role="alert"]',
+  ))
+  for (const el of errCandidates) {
+    if (isInsidePowerToysChrome(el) || isNestedInAny(el, errEls)) continue
+    errEls.push(el)
+    const toolName = el.getAttribute?.('data-tool')
+      || el.getAttribute?.('data-tool-name')
+      || el.closest?.('[data-tool]')?.getAttribute?.('data-tool')
+      || ''
+    const summary = summarizeOutlineText(el, toolName ? `${toolName} 执行报错` : '执行报错')
+    const label = toolName && !summary.toLowerCase().includes(toolName.toLowerCase())
+      ? `${toolName}: ${summary}`
+      : summary
+    items.push({
+      kind: 'error',
+      index: errEls.length,
+      tag: `报错 ${errEls.length}`,
+      label,
+      el,
+      flowKey: el.getAttribute?.('data-chat-flow-key') || el.getAttribute?.('data-chat-anchor-key') || '',
+    })
+  }
+
+  // Keep chronological order across interleaved questions and errors.
+  items.sort((a, b) => {
+    if (a.el === b.el) return 0
+    if (typeof a.el?.compareDocumentPosition === 'function') {
+      const pos = a.el.compareDocumentPosition(b.el)
+      if (pos & 4) return -1
+      if (pos & 2) return 1
+    }
+    return 0
+  })
+
+  return items
+}
+
+let outlineFlashTimer = null
+let outlineFlashedEl = null
+
+function jumpToOutlineItem(item) {
+  let target = item?.el ?? null
+  if ((target === null || target.isConnected === false) && item?.flowKey) {
+    const col = findChatColumn() ?? document.body
+    if (col !== null && typeof col.querySelector === 'function') {
+      const escaped = item.flowKey.replace(/["\\]/g, '\\$&')
+      target = col.querySelector(`[data-chat-flow-key="${escaped}"], [data-chat-anchor-key="${escaped}"]`)
+    }
+  }
+  if (target === null) return
+
+  const scroller = findScroller()
+  if (scroller !== null && typeof target.getBoundingClientRect === 'function' && typeof scroller.getBoundingClientRect === 'function') {
+    const rect = target.getBoundingClientRect()
+    const box = scroller.getBoundingClientRect()
+    const top = scroller.scrollTop + (rect.top - box.top) - Math.max(48, Math.round(scroller.clientHeight * 0.25))
+    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  } else if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  if (outlineFlashedEl !== null) {
+    outlineFlashedEl.classList?.remove('dsh-powertoys-outline-flash')
+    outlineFlashedEl.removeAttribute?.('data-flash-kind')
+  }
+  clearTimeout(outlineFlashTimer)
+  if (target.classList !== undefined) {
+    target.classList.remove('dsh-powertoys-outline-flash')
+    void target.offsetWidth
+    if (item.kind === 'error') target.setAttribute?.('data-flash-kind', 'error')
+    else target.removeAttribute?.('data-flash-kind')
+    target.classList.add('dsh-powertoys-outline-flash')
+    outlineFlashedEl = target
+    outlineFlashTimer = setTimeout(() => {
+      target.classList?.remove('dsh-powertoys-outline-flash')
+      target.removeAttribute?.('data-flash-kind')
+      if (outlineFlashedEl === target) outlineFlashedEl = null
+    }, 1250)
+  }
+}
+
 export function FindBar() {
   const enabled = useFeatureEnabled('find')
+  const findPrefs = useFindPrefs()
+  const outlineAllowed = enabled && findPrefs.outlineEnabled !== false
   const [open, setOpen] = useState(false)
+  const [outlineOpen, setOutlineOpen] = useState(false)
+  const [outlineFilter, setOutlineFilter] = useState('all')
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const [count, setCount] = useState(0)
@@ -253,9 +388,22 @@ export function FindBar() {
   useEffect(() => {
     if (enabled) return
     if (open) setOpen(false)
+    if (outlineOpen) setOutlineOpen(false)
     rangesRef.current = []
     paint([], 0)
-  }, [enabled, open])
+  }, [enabled, open, outlineOpen])
+
+  // Disabling the outline sub-toggle closes only the outline drawer while
+  // keeping in-conversation find running undisturbed.
+  useEffect(() => {
+    if (!outlineAllowed && outlineOpen) setOutlineOpen(false)
+  }, [outlineAllowed, outlineOpen])
+
+  const outlineItems = useMemo(() => {
+    if (!enabled || !open || !outlineAllowed || !outlineOpen) return []
+    const root = findChatColumn() ?? document.body
+    return collectOutlineItems(root)
+  }, [enabled, open, outlineAllowed, outlineOpen, revision])
 
   useEffect(() => {
     if (!enabled || !open) return undefined
@@ -318,6 +466,7 @@ export function FindBar() {
 
   const close = useCallback(() => {
     setOpen(false)
+    setOutlineOpen(false)
     paint([], 0)
     rangesRef.current = []
   }, [])
@@ -408,59 +557,149 @@ export function FindBar() {
     }
   }
 
-  return React.createElement('div', {
-    className: 'dsh-powertoys-bar',
-    role: 'search',
-    'aria-label': '在会话中查找',
-    onKeyDown,
-  },
-    React.createElement('input', {
-      ref: inputRef,
-      type: 'text',
-      value: query,
-      placeholder: wholePage ? '在当前页面查找…' : '在当前会话中查找…',
-      'aria-label': '查找内容',
-      onChange: event => {
-        setQuery(event.target.value)
-        setIndex(0)
-        setNavigation(value => value + 1)
-      },
-    }),
-    React.createElement('span', {
-      className: 'dsh-powertoys-count',
-      'data-empty': query !== '' && count === 0 ? 'true' : 'false',
-      title: paintable ? undefined : '当前运行时没有 CSS Custom Highlight API：计数与跳转可用，高亮不可用',
-    }, query === '' ? '' : `${count === 0 ? 0 : index + 1}/${count}`),
-    React.createElement('button', {
-      type: 'button',
-      className: 'dsh-powertoys-btn',
-      title: '上一处（Shift+Enter / ↑）',
-      disabled: count === 0,
-      onClick: () => step(-1),
-    }, '↑'),
-    React.createElement('button', {
-      type: 'button',
-      className: 'dsh-powertoys-btn',
-      title: '下一处（Enter / ↓）',
-      disabled: count === 0,
-      onClick: () => step(1),
-    }, '↓'),
-    React.createElement('button', {
-      type: 'button',
-      className: 'dsh-powertoys-scope',
-      title: wholePage ? '只搜当前会话' : '搜整个页面',
-      onClick: () => {
-        setWholePage(value => !value)
-        setIndex(0)
-        setNavigation(value => value + 1)
-      },
-    }, wholePage ? '整页' : '会话'),
-    React.createElement('button', {
-      type: 'button',
-      className: 'dsh-powertoys-btn',
-      title: '关闭（Esc）',
-      onClick: close,
-    }, '✕'),
+  const questionCount = outlineItems.filter(item => item.kind === 'question').length
+  const errorCount = outlineItems.filter(item => item.kind === 'error').length
+  const visibleOutline = outlineFilter === 'all'
+    ? outlineItems
+    : outlineItems.filter(item => item.kind === outlineFilter)
+
+  return React.createElement('div', { className: 'dsh-powertoys-find-wrap' },
+    React.createElement('div', {
+      className: 'dsh-powertoys-bar',
+      role: 'search',
+      'aria-label': '在会话中查找',
+      onKeyDown,
+    },
+      React.createElement('input', {
+        ref: inputRef,
+        type: 'text',
+        value: query,
+        placeholder: wholePage ? '在当前页面查找…' : '在当前会话中查找…',
+        'aria-label': '查找内容',
+        onChange: event => {
+          setQuery(event.target.value)
+          setIndex(0)
+          setNavigation(value => value + 1)
+        },
+      }),
+      React.createElement('span', {
+        className: 'dsh-powertoys-count',
+        'data-empty': query !== '' && count === 0 ? 'true' : 'false',
+        title: paintable ? undefined : '当前运行时没有 CSS Custom Highlight API：计数与跳转可用，高亮不可用',
+      }, query === '' ? '' : `${count === 0 ? 0 : index + 1}/${count}`),
+      React.createElement('button', {
+        type: 'button',
+        className: 'dsh-powertoys-btn',
+        title: '上一处（Shift+Enter / ↑）',
+        disabled: count === 0,
+        onClick: () => step(-1),
+      }, '↑'),
+      React.createElement('button', {
+        type: 'button',
+        className: 'dsh-powertoys-btn',
+        title: '下一处（Enter / ↓）',
+        disabled: count === 0,
+        onClick: () => step(1),
+      }, '↓'),
+      React.createElement('button', {
+        type: 'button',
+        className: 'dsh-powertoys-scope',
+        title: wholePage ? '只搜当前会话' : '搜整个页面',
+        onClick: () => {
+          setWholePage(value => !value)
+          setIndex(0)
+          setNavigation(value => value + 1)
+        },
+      }, wholePage ? '整页' : '会话'),
+      outlineAllowed
+        ? React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-outline-btn',
+            'data-powertoys-outline-toggle': 'true',
+            'data-active': outlineOpen ? 'true' : 'false',
+            'aria-expanded': outlineOpen ? 'true' : 'false',
+            title: '长会话大纲导航（跳提问 / 跳报错）',
+            onClick: () => {
+              setOutlineOpen(value => !value)
+              setRevision(value => value + 1)
+            },
+          },
+            React.createElement(OutlineIcon),
+            '大纲',
+          )
+        : null,
+      React.createElement('button', {
+        type: 'button',
+        className: 'dsh-powertoys-btn',
+        title: '关闭（Esc）',
+        onClick: close,
+      }, '✕'),
+    ),
+    outlineAllowed && outlineOpen
+      ? React.createElement('div', {
+          className: 'dsh-powertoys-glass-popover dsh-powertoys-outline-drawer',
+          role: 'region',
+          'aria-label': '长会话大纲导航',
+          'data-powertoys-outline-drawer': 'true',
+        },
+          React.createElement('div', { className: 'dsh-powertoys-glass-head' },
+            React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '会话大纲'),
+            React.createElement('span', { className: 'dsh-powertoys-glass-pill' }, `${outlineItems.length} 项`),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-glass-close',
+              'aria-label': '收起大纲',
+              onClick: () => setOutlineOpen(false),
+            }, '×'),
+          ),
+          React.createElement('div', { className: 'dsh-powertoys-outline-filters' },
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-outline-filter',
+              'data-powertoys-outline-filter': 'all',
+              'data-active': outlineFilter === 'all' ? 'true' : 'false',
+              onClick: () => setOutlineFilter('all'),
+            }, `全部 (${outlineItems.length})`),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-outline-filter',
+              'data-powertoys-outline-filter': 'question',
+              'data-active': outlineFilter === 'question' ? 'true' : 'false',
+              onClick: () => setOutlineFilter('question'),
+            }, `提问 (${questionCount})`),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-outline-filter',
+              'data-powertoys-outline-filter': 'error',
+              'data-kind': 'error',
+              'data-active': outlineFilter === 'error' ? 'true' : 'false',
+              onClick: () => setOutlineFilter('error'),
+            }, `报错 (${errorCount})`),
+          ),
+          visibleOutline.length === 0
+            ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' },
+                outlineFilter === 'error'
+                  ? '当前已加载消息中无报错节点'
+                  : '当前会话暂无可导航的提问或报错节点',
+              )
+            : React.createElement('div', { className: 'dsh-powertoys-outline-list' },
+                ...visibleOutline.map((item, idx) =>
+                  React.createElement('button', {
+                    key: `${item.kind}-${item.index}-${idx}`,
+                    type: 'button',
+                    className: 'dsh-powertoys-outline-item',
+                    'data-powertoys-outline-item': item.kind,
+                    'data-kind': item.kind,
+                    title: item.label,
+                    onClick: () => jumpToOutlineItem(item),
+                  },
+                    React.createElement('span', { className: 'dsh-powertoys-outline-tag' }, item.tag),
+                    React.createElement('span', { className: 'dsh-powertoys-outline-text' }, item.label),
+                  ),
+                ),
+              ),
+        )
+      : null,
   )
 }
 

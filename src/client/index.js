@@ -6,6 +6,7 @@ import {
   BADGE_ID,
   COMPOSER_TURNEND_ID,
   EXPLORER_ID,
+  EXPORT_MD_ID,
   FIND_BAR_ID,
   FIND_ID,
   RELOAD_ID,
@@ -16,6 +17,7 @@ import { isFeatureEnabled } from './stores/config.js'
 import { ExplorerButton } from './modules/explorer.js'
 import { ReloadButton } from './modules/reload.js'
 import { FindBar, FindButton, openFindBar, scope_onKeydown } from './modules/find.js'
+import { ExportMdButton } from './modules/export-md.js'
 import { PowerToysBadge } from './modules/duration.js'
 import { AlertRuntime } from './modules/alert.js'
 import { TurnEndComposerControls, TurnEndRuntime } from './modules/turn-end.js'
@@ -41,8 +43,12 @@ export function apply(ctx) {
       { name: 'conversation.session.header.utilities', id: FIND_ID, order: 70 },
       FindButton,
     )
+    yield ctx.slots.register(
+      { name: 'conversation.session.header.utilities', id: EXPORT_MD_ID, order: 75 },
+      ExportMdButton,
+    )
     // Last in the row, so it reads as "and one more thing" rather than
-    // competing with the three feature buttons.
+    // competing with the feature buttons.
     yield ctx.slots.register(
       { name: 'conversation.session.header.utilities', id: RELOAD_ID, order: 80 },
       ReloadButton,

@@ -18,7 +18,7 @@
   <a href="#快速安装">快速安装</a> ·
   <a href="#为什么需要-dsh-powertoys">核心场景</a> ·
   <a href="#体验对比">体验对比</a> ·
-  <a href="#六大核心模块">六大模块</a> ·
+  <a href="#七大核心模块">七大模块</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#安全与防误触设计">安全设计</a> ·
   <a href="#开发者与源码">源码构建</a> ·
@@ -104,12 +104,13 @@ New-Item -ItemType Junction `
 | **审批与完成提醒** | 容易错过单次提示，任务跑完无主动提醒 | 卡审批按间隔持续响铃（处理即停）；支持本轮全部会话空闲后弹出闹铃，支持自定义本地音效 |
 | **高频参数调节** | 需切出对话去设置页翻找开关与参数 | 输入框右侧直挂「🔔 响铃」「⏻ 电源」开关，关→开弹出液态玻璃菜单微调，再点即撤防，与设置页实时同步 |
 | **长任务挂机收尾** | 跑完后电脑空转整晚，或手动命令行设关机 | 输入框一键待命「关机 / 睡眠 / 休眠」与 `30s / 60s / 180s` 反悔延迟，自动检测系统是否开启休眠 |
-| **会话查找与目录访问** | 默认查找易搜到折叠思考过程；找产物需手翻路径 | 会话内高亮查找（默认仅搜可见正文、流式自动更新计数）；头部文件夹按钮一键直达当前工作区 |
+| **会话查找与大纲导航** | 默认查找易搜到折叠思考过程；长对话回溯靠滚轮硬翻 | 会话内高亮查找（默认仅搜可见正文），内嵌液态玻璃大纲抽屉按「提问 / 报错」一键瞬移定位 |
+| **对话归档与目录访问** | 原生导出为原始 JSONL 日志包，人工难阅读；找产物需手翻路径 | 顶部下载图标弹出液态玻璃菜单一键导出/复制纯净 `.md`（可选折叠思考与工具、附带 AI 耗时）；文件夹按钮一键直达工作区 |
 | **插件更新与重启** | 需手动关窗口重开或找进程重启 | 右上角刷新按钮升级为液态玻璃菜单：一键刷新页面、重启 DSH（桌面端）、关闭 DSH（均带二次确认） |
 
 ---
 
-## 六大核心模块
+## 七大核心模块
 
 所有模块均可在 **设置 → DSH PowerToys** 中独立开启或关闭，并支持一键「恢复默认」：
 
@@ -117,7 +118,8 @@ New-Item -ItemType Junction `
 | --- | --- | --- |
 | **会话耗时徽章** (`duration`) | 会话头部徽章 | 实时展示扣除审批与提问等待后的 AI 实际工作时长；点击展开分项耗时（模型输出、工具执行、等待审批、等待回答、步骤总跨度）与按工具统计的调用明细 |
 | **工作区目录按钮** (`explorer`) | 会话头部文件夹按钮 | 一键在系统文件管理器（Explorer / Finder / Files）中打开当前会话项目目录，直接拖取产出文件 |
-| **会话内查找** (`find`) | 头部放大镜 / 快捷键 | 页内高亮、实时计数、上下跳转；默认仅搜当前会话可见正文（可切「整页」），流式输出自动刷新计数、不抢滚动条 |
+| **会话内查找与大纲** (`find`) | 头部放大镜 / 快捷键 | 页内高亮、实时计数、上下跳转（默认仅搜可见正文）；内置液态玻璃「大纲」抽屉列出提问与报错节点一键跳转，支持在设置页单独开关大纲导航 |
+| **一键导出 Markdown** (`exportMd`) | 会话头部下载按钮 | 液态玻璃勾选菜单：自由选择是否包含思考过程、折叠工具明细与 AI 耗时摘要，支持下载 `.md` 或一键复制，自动读取完整会话日志并保留 `ask_user_question` 问答 |
 | **刷新与控制菜单** (`reload`) | 会话头部刷新按钮 | 点击展开液态玻璃菜单，集中提供「刷新页面」「重启 DSH（桌面端专属，Web 端自动置灰）」「关闭 DSH」，重启与关闭带菜单内二次确认 |
 | **需要确认时重复提醒** (`alert`) | 设置 → DSH PowerToys | 出现审批或提问弹窗时立即响铃并按设定间隔重复提醒，处理后自动停止；内置 3 种提示音，支持导入 4 MB 以内本地音频与音量调节 |
 | **本轮结束提醒与电源动作** (`turnEnd`) | 输入框工具栏 / 设置页 | 输入框右下角快捷开关 + 液态玻璃二级菜单：全部运行中会话空闲后自动响铃，或按反悔倒计时执行 **关机 / 睡眠 / 休眠**（自动检测 `hiberfil.sys`） |
@@ -175,7 +177,7 @@ New-Item -ItemType Junction `
     <td align="center" colspan="2">
       <img src="preview/04-alert.png" alt="DSH PowerToys 模块化开关与提醒设置" width="760" />
       <br />
-      <sub><b>模块化开关与提醒设置</b>：六项功能独立启停、自定义音效导入与本轮结束动作配置</sub>
+      <sub><b>模块化开关与提醒设置</b>：各项功能独立启停、自定义音效导入与本轮结束动作配置</sub>
     </td>
   </tr>
 </table>
@@ -208,7 +210,8 @@ DSH PowerToys 采用 **零外部依赖** 的宿主路由 + 模块化 ESM 前端�
 │   └── host/
 │       ├── stats-projection.js  # 会话事件流耗时投影（powertoysStats）
 │       ├── shutdown.js          # /powertoys/shutdown 电源路由与 hiberfil.sys 检测
-│       └── lifecycle.js         # /powertoys/lifecycle 进程重启与关闭路由
+│       ├── lifecycle.js         # /powertoys/lifecycle 进程重启与关闭路由
+│       └── export-md.js         # /powertoys/export-md 完整会话 Markdown 导出路由
 ├── src/client/
 │   ├── index.js                 # 前端模块注册入口
 │   ├── constants.js             # 模块清单与存储键定义
@@ -216,7 +219,7 @@ DSH PowerToys 采用 **零外部依赖** 的宿主路由 + 模块化 ESM 前端�
 │   ├── styles.js                # 界面与 Liquid Glass 液态玻璃样式表
 │   ├── audio.js                 # 内置合成音与 IndexedDB 自定义音效引擎
 │   ├── stores/                  # 配置状态与 turnEnd 状态管理
-│   └── modules/                 # duration / explorer / find / reload / alert / turn-end
+│   └── modules/                 # duration / explorer / find / export-md / reload / alert / turn-end
 ├── scripts/
 │   ├── build-client.mjs         # 零依赖 ESM 前端打包与五重静态检查
 │   ├── build-preview.mjs        # 预览截图生成脚本
@@ -268,6 +271,7 @@ $env:DSH_POWERTOYS_NO_LIFECYCLE = "1"
 
 完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
+- **[`v0.6.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.6.0)**：新增一键导出纯净 Markdown 独立模块（液态玻璃勾选菜单 + 完整日志读取 + 复制/下载）、会话内查找内置长会话大纲导航（跳提问 / 跳报错 + 二级独立开关）、修复浅色/白主色主题按钮对比度并声明 `engines.dsh >=0.2.2-0`。
 - **[`v0.5.2`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.5.2)**：输入框新增液态玻璃快捷响铃与电源开关、支持关机/睡眠/休眠自选与休眠文件自动检测、右上角升级为刷新/重启/关闭 DSH 液态玻璃菜单、加固已触发关机倒计时取消入口。
 - **[`v0.5.1`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.5.1)**：新增本轮结束闹铃弹窗、自动关机倒计时与一键取消卡片、多会话全空闲防误触与干跑演练模式。
 - **[`v0.4.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.4.0)**：正式更名为 `dsh-powertoys` 并上架 npm，升级六大模块独立开关与旧版配置无损迁移。

@@ -6,6 +6,7 @@ export const BADGE_ID = 'powertoys:duration'
 export const EXPLORER_ID = 'powertoys:explorer'
 export const FIND_ID = 'powertoys:find'
 export const FIND_BAR_ID = 'powertoys:find-bar'
+export const EXPORT_MD_ID = 'powertoys:export-md'
 export const RELOAD_ID = 'powertoys:reload'
 export const ALERT_ID = 'powertoys:alert'
 export const TURNEND_ID = 'powertoys:turnend'
@@ -18,6 +19,8 @@ export const HIGHLIGHT_CURRENT = 'dsh-powertoys-find-current'
 
 export const FEATURES_KEY = 'dsh-powertoys:features'
 export const NOTIFY_KEY = 'dsh-powertoys:notify'
+export const EXPORT_PREFS_KEY = 'dsh-powertoys:export'
+export const FIND_PREFS_KEY = 'dsh-powertoys:find'
 export const AUDIO_DB = 'dsh-powertoys-audio'
 export const AUDIO_STORE = 'clips'
 export const CUSTOM_CLIP = 'custom'
@@ -52,7 +55,14 @@ export const MODULES = [
     id: 'find',
     slotId: FIND_ID,
     title: '会话内查找',
-    description: '在当前会话中搜索、高亮并跳转匹配项，支持顶部按钮、快捷键与 Ctrl/Cmd+Shift+F。',
+    description: '在当前会话中搜索、高亮并跳转匹配项，支持大纲导航（跳提问 / 跳报错）与 Ctrl/Cmd+Shift+F。',
+    defaultEnabled: true,
+  },
+  {
+    id: 'exportMd',
+    slotId: EXPORT_MD_ID,
+    title: '一键导出 Markdown',
+    description: '在会话顶部添加下载图标，弹出液态玻璃菜单勾选导出项，一键下载或复制纯净 .md 对话记录。',
     defaultEnabled: true,
   },
   {

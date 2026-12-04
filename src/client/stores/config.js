@@ -4,7 +4,9 @@
 import { useEffect, useState } from '../react.js'
 import {
   DEFAULT_FEATURES,
+  EXPORT_PREFS_KEY,
   FEATURES_KEY,
+  FIND_PREFS_KEY,
   LEGACY_FEATURES_KEY,
   LEGACY_NOTIFY_KEY,
   NOTIFY_KEY,
@@ -179,7 +181,66 @@ function createConfigStores() {
   return { featureStore, notifyStore }
 }
 
+export const DEFAULT_EXPORT_PREFS = {
+  includeThinking: false,
+  includeTools: false,
+  includeStats: true,
+}
+
+export function sanitizeExportPrefs(raw) {
+  const out = { ...DEFAULT_EXPORT_PREFS }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  if (typeof raw.includeThinking === 'boolean') out.includeThinking = raw.includeThinking
+  if (typeof raw.includeTools === 'boolean') out.includeTools = raw.includeTools
+  if (typeof raw.includeStats === 'boolean') out.includeStats = raw.includeStats
+  return out
+}
+
+export const DEFAULT_FIND_PREFS = {
+  outlineEnabled: true,
+}
+
+export function sanitizeFindPrefs(raw) {
+  const out = { ...DEFAULT_FIND_PREFS }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  if (typeof raw.outlineEnabled === 'boolean') out.outlineEnabled = raw.outlineEnabled
+  return out
+}
+
+function createSimplePersistedStore(key, defaults, sanitize) {
+  let snapshot = { value: sanitize(readStorageJson(key)) }
+  const listeners = new Set()
+  const commit = next => {
+    snapshot = { value: next }
+    writeStorageJson(key, next)
+    for (const listener of listeners) listener()
+  }
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    set(patch) {
+      commit(sanitize({ ...snapshot.value, ...patch }))
+    },
+    reset() {
+      commit({ ...defaults })
+    },
+  }
+}
+
 export const { featureStore, notifyStore } = createConfigStores()
+export const exportPrefsStore = createSimplePersistedStore(
+  EXPORT_PREFS_KEY,
+  DEFAULT_EXPORT_PREFS,
+  sanitizeExportPrefs,
+)
+export const findPrefsStore = createSimplePersistedStore(
+  FIND_PREFS_KEY,
+  DEFAULT_FIND_PREFS,
+  sanitizeFindPrefs,
+)
 
 export function isFeatureEnabled(id) {
   return featureStore.getSnapshot().value[id] !== false
@@ -203,9 +264,25 @@ export function useNotifyConfig() {
   return snapshot.value
 }
 
+/** Subscribe a component to the Markdown export checkbox preferences. */
+export function useExportPrefs() {
+  const [snapshot, setSnapshot] = useState(() => exportPrefsStore.getSnapshot())
+  useEffect(() => exportPrefsStore.subscribe(() => setSnapshot(exportPrefsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+/** Subscribe a component to Find sub-options (e.g. outline navigation toggle). */
+export function useFindPrefs() {
+  const [snapshot, setSnapshot] = useState(() => findPrefsStore.getSnapshot())
+  useEffect(() => findPrefsStore.subscribe(() => setSnapshot(findPrefsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
 export function resetAllConfig() {
   featureStore.reset({ syncNotify: false })
   notifyStore.reset({ syncFeatures: false })
+  exportPrefsStore.reset()
+  findPrefsStore.reset()
   // One-shot intents are not persisted, but "恢复默认" must also drop an
   // armed switch: leaving the machine set to power off after a reset would
   // be the worst possible surprise.

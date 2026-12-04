@@ -387,13 +387,35 @@ function loadPlugin(initialStorage = {}, options = {}) {
     load(definition) { windowStub.__loaded = definition },
   }
 
+  const downloadedFiles = []
+  const copiedTexts = []
+  const outlineNodes = Array.isArray(options.outlineNodes) ? options.outlineNodes : []
+  chatColumn.querySelectorAll = selector => {
+    if (typeof selector !== 'string') return []
+    const wantsUser = selector.includes('data-chat-flow-kind="user"')
+    const wantsError = selector.includes('data-tool-status="error"')
+    return outlineNodes.filter(node => (wantsUser && node.kind === 'question') || (wantsError && node.kind === 'error'))
+  }
+
   const documentStub = {
     head: null,
     body: chatColumn,
     documentElement: {},
     scrollingElement: chatColumn,
     getElementById: () => null,
-    createElement: () => ({}),
+    createElement: tag => {
+      if (tag === 'a') {
+        const anchor = {
+          href: '',
+          download: '',
+          style: {},
+          click() { downloadedFiles.push({ href: this.href, download: this.download }) },
+          remove() {},
+        }
+        return anchor
+      }
+      return { style: {}, setAttribute() {}, select() {}, remove() {} }
+    },
     querySelector: () => chatColumn,
     addEventListener: (type, fn) => addListener(documentListeners, type, fn),
     removeEventListener: (type, fn) => removeListener(documentListeners, type, fn),
@@ -416,10 +438,18 @@ function loadPlugin(initialStorage = {}, options = {}) {
       getBoundingClientRect: () => ({ width: 40, height: 16, top: 100, bottom: 116 }),
     }),
   }
+  chatColumn.appendChild = () => {}
 
   const sandbox = {
     window: windowStub,
     document: documentStub,
+    navigator: {
+      clipboard: {
+        async writeText(value) { copiedTexts.push(String(value)) },
+      },
+    },
+    Blob,
+    URLSearchParams,
     console,
     queueMicrotask,
     setTimeout: setTimeoutStub,
@@ -439,6 +469,17 @@ function loadPlugin(initialStorage = {}, options = {}) {
       fetchLog.push({ url, init })
       if (typeof options.fetchHandler === 'function') return options.fetchHandler(url, init)
       if (!init || (init.method ?? 'GET').toUpperCase() === 'GET') {
+        if (String(url).includes('export-md')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              filename: '测试会话-20261204-0930.md',
+              markdown: '# 测试会话\n\n## 👤 用户\n\n你好\n\n## 🤖 助手\n\n收到\n',
+            }),
+          }
+        }
         if (String(url).includes('lifecycle')) {
           return {
             ok: true,
@@ -549,6 +590,8 @@ function loadPlugin(initialStorage = {}, options = {}) {
     windowStub,
     idb,
     fetchLog,
+    downloadedFiles,
+    copiedTexts,
     getReloadCalls: () => reloadCalls,
     dispatchFindOpen(seed = '') {
       windowStub.dispatchEvent(new FakeCustomEvent('dsh-powertoys:find-open', { detail: { seed } }))
@@ -616,13 +659,13 @@ const tree = settings.tree
 
 const inputs = find(tree, n => n.type === 'input').map(n => n.props)
 const moduleCheckboxes = inputs.filter(p => p.type === 'checkbox' && p['data-module'] !== undefined)
-const moduleIds = ['duration', 'explorer', 'find', 'reload', 'alert', 'turnEnd']
-check('has one toggle per module', moduleCheckboxes.length, 6)
+const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd']
+check('has one toggle per module', moduleCheckboxes.length, 7)
 check('covers every module id', moduleCheckboxes.map(p => p['data-module']), moduleIds)
 check('all module toggles default to on', moduleCheckboxes.every(p => p.checked === true), true)
 
 const cards = find(tree, n => n.props?.className === 'dsh-powertoys-module')
-check('renders one card per module', cards.length, 6)
+check('renders one card per module', cards.length, 7)
 check('every module card has a title and description', cards.every(card =>
   find(card, n => n.type === 'b').length >= 1 && find(card, n => n.type === 'small').length >= 1,
 ), true)
@@ -642,6 +685,14 @@ const soundSelect = find(find(tree, n => n.props?.['data-module'] === 'alert')[0
 check('offers 4 sounds (3 built-in + custom)', soundSelect.children.length, 4)
 const powerSelect = find(tree, n => n.props?.['data-role'] === 'turnend-power-action')[0]
 check('offers 3 power actions (shutdown/sleep/hibernate)', powerSelect.children.length, 3)
+
+const aboutRows = find(tree, n => n.props?.className === 'dsh-powertoys-about-row')
+const aboutLinks = find(tree, n => n.type === 'a' && n.props?.className === 'dsh-powertoys-gh-badge')
+check('settings footer splits GitHub and Bilibili links into 2 rows', aboutRows.length, 2)
+check('settings footer renders 2 GitHub-style badges', aboutLinks.length, 2)
+check('GitHub badge links to author profile', aboutLinks[0]?.props?.href, 'https://github.com/SparkforDream')
+check('Bilibili badge links to author profile', aboutLinks[1]?.props?.href, 'https://space.bilibili.com/178820690')
+check('author badges open safely with noopener noreferrer', aboutLinks.every(a => a.props.target === '_blank' && a.props.rel === 'noopener noreferrer'), true)
 
 const buttons = find(tree, n => n.type === 'button').map(n => n.children[0])
 check('has a preview button', buttons.includes('试听'), true)
@@ -1511,6 +1562,165 @@ console.log('\nlegacy dsh-workbench migration & corrupt storage:')
     id => getModuleCheckbox(partialSettings.tree, id).props.checked === true,
   ), true)
   partialSettings.unmount()
+}
+
+/* ==================================================================== */
+/* 9. exportMd header Liquid Glass menu, download/copy & 404 fallback   */
+/* ==================================================================== */
+
+console.log('\nexportMd module — menu, preferences sync, download/copy & fallback:')
+{
+  const expHost = loadPlugin()
+  const expSettings = expHost.mount(expHost.byId['powertoys'].component, { close() {} })
+  const expBtn = expHost.mount(expHost.byId['powertoys:export-md'].component, {
+    sessionId: 'sess-md-1',
+    useSessions: selector => selector({ byId: { 'sess-md-1': { title: '测试会话' } } }),
+    useChat: selector => selector({
+      legacy: {
+        nodes: new Map([
+          ['n1', { kind: 'user', content: '前端兜底提问' }],
+          ['n2', { kind: 'assistant', content: [{ type: 'text', text: '前端兜底回答' }] }],
+        ]),
+      },
+    }),
+    useProjection: () => ({ turns: 1, aiWorkingMs: 12_000, llmMs: 8_000, toolMs: 4_000 }),
+  })
+
+  const trigger = find(expBtn.tree, n => n.props?.['data-powertoys-export-trigger'] === 'true')
+  check('exportMd renders header trigger button', trigger.length, 1)
+  trigger[0].props.onClick()
+  await expHost.flush()
+  check('clicking export trigger opens Liquid Glass menu', find(expBtn.tree, n => n.props?.['data-powertoys-export-menu'] === 'true').length, 1)
+
+  // Toggling includeThinking in popover syncs to Settings & localStorage
+  const thinkingBox = find(expBtn.tree, n => n.type === 'input' && n.props?.['aria-label'] === '包含思考过程')[0]
+  check('includeThinking defaults to false', thinkingBox.props.checked, false)
+  thinkingBox.props.onChange()
+  await expHost.flush()
+  const settingsThinkingBox = find(expSettings.tree, n => n.type === 'input' && n.props?.['data-export-pref'] === 'includeThinking')[0]
+  check('popover export pref syncs to Settings immediately', settingsThinkingBox.props.checked, true)
+  check('export prefs persisted to localStorage', JSON.parse(expHost.storage.get('dsh-powertoys:export')).includeThinking, true)
+
+  // Download .md
+  const dlBtn = find(expBtn.tree, n => n.props?.['data-powertoys-export-action'] === 'download')[0]
+  dlBtn.props.onClick()
+  await expHost.flush()
+  check('download triggers anchor click with filename', expHost.downloadedFiles.length, 1)
+  check('download passes includeThinking=1 to host route', expHost.fetchLog.some(f => String(f.url).includes('includeThinking=1')), true)
+
+  // Copy Markdown
+  const cpBtn = find(expBtn.tree, n => n.props?.['data-powertoys-export-action'] === 'copy')[0]
+  cpBtn.props.onClick()
+  await expHost.flush()
+  check('copy writes rendered markdown to clipboard', expHost.copiedTexts.length, 1)
+  check('copied text includes markdown heading', expHost.copiedTexts[0].includes('# 测试会话'), true)
+
+  // Disabling exportMd hides trigger immediately without reload
+  getModuleCheckbox(expSettings.tree, 'exportMd').props.onChange({ target: { checked: false } })
+  await expHost.flush()
+  check('exportMd button hides immediately when disabled', expBtn.tree, null)
+  expBtn.unmount()
+  expSettings.unmount()
+
+  // 404 stale-host fallback renders loaded client nodes
+  const fbHost = loadPlugin({}, {
+    fetchHandler: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  })
+  const fbBtn = fbHost.mount(fbHost.byId['powertoys:export-md'].component, {
+    sessionId: 'sess-fb',
+    useSessions: selector => selector({ byId: { 'sess-fb': { title: '旧宿主会话' } } }),
+    useChat: selector => selector({
+      legacy: {
+        nodes: new Map([
+          ['n1', { kind: 'user', content: '前端兜底提问' }],
+          ['n2', { kind: 'assistant', content: [{ type: 'text', text: '前端兜底回答' }] }],
+        ]),
+      },
+    }),
+    useProjection: () => ({ turns: 1, aiWorkingMs: 12_000, llmMs: 8_000, toolMs: 4_000 }),
+  })
+  find(fbBtn.tree, n => n.props?.['data-powertoys-export-trigger'] === 'true')[0].props.onClick()
+  await fbHost.flush()
+  find(fbBtn.tree, n => n.props?.['data-powertoys-export-action'] === 'copy')[0].props.onClick()
+  await fbHost.flush()
+  check('404 fallback still copies client-rendered markdown', fbHost.copiedTexts[0]?.includes('前端兜底提问'), true)
+  fbBtn.unmount()
+}
+
+/* ==================================================================== */
+/* 10. find outline navigation & nested sub-toggle dependency           */
+/* ==================================================================== */
+
+console.log('\nfind outline — questions/errors list, filter, jump & sub-toggle:')
+{
+  const makeOutlineEl = (kind, text, toolName = '') => {
+    const classes = new Set()
+    const attrs = { 'data-tool': toolName }
+    return {
+      kind,
+      innerText: text,
+      isConnected: true,
+      scrolled: 0,
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        has: c => classes.has(c),
+      },
+      getAttribute: k => attrs[k] ?? null,
+      setAttribute: (k, v) => { attrs[k] = v },
+      removeAttribute: k => { delete attrs[k] },
+      closest: () => null,
+      contains: () => false,
+      scrollIntoView() { this.scrolled += 1 },
+    }
+  }
+  const q1 = makeOutlineEl('question', '第一轮：帮我查报错日志')
+  const e1 = makeOutlineEl('error', 'ENOENT: file not found', 'read_file')
+  const q2 = makeOutlineEl('question', '第二轮：继续补单测')
+
+  const outHost = loadPlugin({}, { outlineNodes: [q1, e1, q2] })
+  const outSettings = outHost.mount(outHost.byId['powertoys'].component, { close() {} })
+  const outFindBar = outHost.mount(outHost.byId['powertoys:find-bar'].component, {})
+
+  // Open FindBar
+  outHost.dispatchFindOpen('')
+  await outHost.flush()
+  const outlineToggle = find(outFindBar.tree, n => n.props?.['data-powertoys-outline-toggle'] === 'true')
+  check('FindBar shows outline toggle when find & outlineEnabled are on', outlineToggle.length, 1)
+
+  outlineToggle[0].props.onClick()
+  await outHost.flush()
+  check('clicking 大纲 opens Liquid Glass outline drawer', find(outFindBar.tree, n => n.props?.['data-powertoys-outline-drawer'] === 'true').length, 1)
+  check('outline lists all 3 items (2 questions + 1 error)', find(outFindBar.tree, n => n.props?.['data-powertoys-outline-item'] !== undefined).length, 3)
+
+  // Filter errors only & click jump
+  find(outFindBar.tree, n => n.props?.['data-powertoys-outline-filter'] === 'error')[0].props.onClick()
+  await outHost.flush()
+  const errItems = find(outFindBar.tree, n => n.props?.['data-powertoys-outline-item'] === 'error')
+  check('error filter shows only the 1 error item', errItems.length, 1)
+  errItems[0].props.onClick()
+  check('clicking outline error scrolls target into view', e1.scrolled, 1)
+  check('clicking outline error flashes error highlight class', e1.classList.has('dsh-powertoys-outline-flash'), true)
+
+  // Disabling outline sub-toggle in Settings hides outline ONLY — find keeps working!
+  const subToggle = find(outSettings.tree, n => n.props?.['data-find-outline-toggle'] === 'true')[0]
+  check('outline sub-toggle starts enabled in Settings', subToggle.props.checked, true)
+  check('outline sub-toggle is not disabled while find is on', subToggle.props.disabled, false)
+  subToggle.props.onChange({ target: { checked: false } })
+  await outHost.flush()
+  check('disabling outline hides outline toggle in FindBar', find(outFindBar.tree, n => n.props?.['data-powertoys-outline-toggle'] === 'true').length, 0)
+  check('disabling outline closes outline drawer', find(outFindBar.tree, n => n.props?.['data-powertoys-outline-drawer'] === 'true').length, 0)
+  check('disabling outline leaves FindBar search input intact', find(outFindBar.tree, n => n.type === 'input' && n.props?.['aria-label'] === '查找内容').length, 1)
+
+  // Disabling parent `find` disables the sub-toggle AND closes FindBar
+  getModuleCheckbox(outSettings.tree, 'find').props.onChange({ target: { checked: false } })
+  await outHost.flush()
+  const disabledSubToggle = find(outSettings.tree, n => n.props?.['data-find-outline-toggle'] === 'true')[0]
+  check('disabling parent find greys out/disables outline sub-toggle', disabledSubToggle.props.disabled, true)
+  check('disabling parent find closes FindBar', outFindBar.tree, null)
+
+  outFindBar.unmount()
+  outSettings.unmount()
 }
 
 console.log('')

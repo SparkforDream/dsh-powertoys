@@ -3,13 +3,18 @@
  */
 import { React, useEffect, useRef, useState } from './react.js'
 import { MODULES } from './constants.js'
+import { BilibiliIcon, GitHubIcon } from './icons.js'
 import { clipDel, clipGet, clipPut, playAlert } from './audio.js'
 import {
   BUILTIN_SOUNDS,
+  exportPrefsStore,
   featureStore,
+  findPrefsStore,
   notifyStore,
   resetAllConfig,
+  useExportPrefs,
   useFeatures,
+  useFindPrefs,
   useNotifyConfig,
 } from './stores/config.js'
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from './stores/turn-end.js'
@@ -26,6 +31,8 @@ import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-
 export function PowerToysSettings() {
   const features = useFeatures()
   const config = useNotifyConfig()
+  const findPrefs = useFindPrefs()
+  const exportPrefs = useExportPrefs()
   const turnEndState = useTurnEnd()
   const turnEnd = turnEndState.value
   const notice = turnEndState.notice
@@ -431,6 +438,73 @@ export function PowerToysSettings() {
     ),
   )
 
+  const renderFindSubSettings = () => {
+    const findDisabled = features.find === false
+    const outlineOn = !findDisabled && findPrefs.outlineEnabled !== false
+    return React.createElement('div', {
+      className: 'dsh-powertoys-sub',
+      'data-disabled': findDisabled ? 'true' : 'false',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '大纲导航（跳提问 / 跳报错）'),
+          React.createElement('small', null, '需开启「会话内查找」才可使用；关闭仅隐藏大纲按钮，不影响查找'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-find-outline',
+              type: 'checkbox',
+              'data-find-outline-toggle': 'true',
+              'aria-label': '启用大纲导航',
+              checked: findPrefs.outlineEnabled !== false,
+              disabled: findDisabled,
+              onChange: event => findPrefsStore.set({ outlineEnabled: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              outlineOn ? '已开启' : '已关闭'),
+          ),
+        ),
+      ),
+    )
+  }
+
+  const renderExportMdSubSettings = () => {
+    const exportDisabled = features.exportMd === false
+    const row = (id, label, desc, key) => React.createElement('div', { className: 'dsh-powertoys-field' },
+      React.createElement('div', { className: 'dsh-powertoys-field-label' },
+        React.createElement('b', null, label),
+        React.createElement('small', null, desc),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field-body' },
+        React.createElement('label', { className: 'dsh-powertoys-switch' },
+          React.createElement('input', {
+            id,
+            type: 'checkbox',
+            'data-export-pref': key,
+            'aria-label': label,
+            checked: exportPrefs[key] === true,
+            disabled: exportDisabled,
+            onChange: event => exportPrefsStore.set({ [key]: event.target.checked }),
+          }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+            exportPrefs[key] === true ? '已开启' : '已关闭'),
+        ),
+      ),
+    )
+
+    return React.createElement('div', {
+      className: 'dsh-powertoys-sub',
+      'data-disabled': exportDisabled ? 'true' : 'false',
+    },
+      row('dsh-powertoys-export-thinking', '默认包含思考过程', '以 <details> 折叠块保留模型思考内容', 'includeThinking'),
+      row('dsh-powertoys-export-tools', '默认折叠附带工具调用', '勾选后附带折叠的工具参数与截断输出', 'includeTools'),
+      row('dsh-powertoys-export-stats', '默认附带 AI 耗时摘要', '在导出文档顶部写入 AI 实际工作时长摘要', 'includeStats'),
+    )
+  }
+
   return React.createElement('div', { className: 'dsh-powertoys-settings' },
     React.createElement('div', { className: 'dsh-powertoys-settings-head' },
       React.createElement('div', { className: 'dsh-powertoys-settings-title' }, 'DSH PowerToys'),
@@ -471,6 +545,8 @@ export function PowerToysSettings() {
                 enabled ? '已开启' : '已关闭'),
             ),
           ),
+          mod.id === 'find' ? renderFindSubSettings() : null,
+          mod.id === 'exportMd' ? renderExportMdSubSettings() : null,
           mod.id === 'alert' ? renderAlertSubSettings() : null,
           mod.id === 'turnEnd' ? renderTurnEndSubSettings() : null,
         )
@@ -483,6 +559,46 @@ export function PowerToysSettings() {
         type: 'button',
         onClick: resetAllConfig,
       }, '恢复默认'),
+    ),
+
+    React.createElement('div', {
+      className: 'dsh-powertoys-about',
+      'data-powertoys-about': 'true',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-about-row' },
+        React.createElement('a', {
+          className: 'dsh-powertoys-gh-badge',
+          'data-brand': 'github',
+          href: 'https://github.com/SparkforDream',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          title: '访问作者 GitHub 主页',
+        },
+          React.createElement('span', { className: 'dsh-powertoys-gh-badge-k' },
+            React.createElement(GitHubIcon),
+            'GitHub',
+          ),
+          React.createElement('span', { className: 'dsh-powertoys-gh-badge-v' }, 'SparkforDream'),
+        ),
+        React.createElement('span', { className: 'dsh-powertoys-about-note' }, '作者 GitHub 主页 · 开源项目与反馈'),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-about-row' },
+        React.createElement('a', {
+          className: 'dsh-powertoys-gh-badge',
+          'data-brand': 'bilibili',
+          href: 'https://space.bilibili.com/178820690',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          title: '访问作者 B 站个人主页',
+        },
+          React.createElement('span', { className: 'dsh-powertoys-gh-badge-k' },
+            React.createElement(BilibiliIcon),
+            'Bilibili',
+          ),
+          React.createElement('span', { className: 'dsh-powertoys-gh-badge-v' }, 'B站主页 · 视频演示'),
+        ),
+        React.createElement('span', { className: 'dsh-powertoys-about-note' }, '版本实机演示 · 欢迎留言投稿新功能'),
+      ),
     ),
   )
 }

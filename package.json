@@ -1,7 +1,7 @@
 {
   "name": "dsh-powertoys",
-  "version": "0.5.2",
-  "description": "DSH PowerToys：模块化工作台工具集，支持 AI 实际工作时长、工作区目录入口、会话内查找、刷新与进程控制菜单、确认弹窗重复提醒，以及对话框快捷响铃与关机/睡眠/休眠，即时生效。",
+  "version": "0.6.0",
+  "description": "DSH PowerToys：模块化工作台工具集，支持 AI 实际工作时长、工作区目录入口、会话内查找与大纲导航、一键导出纯净 Markdown、刷新与进程控制菜单、确认弹窗重复提醒，以及对话框快捷响铃与关机/睡眠/休眠，即时生效。",
   "type": "module",
   "license": "MIT",
   "author": "goldenglow",
@@ -36,7 +36,7 @@
     "build": "node scripts/build-client.mjs",
     "build:check": "node scripts/build-client.mjs --check",
     "prepack": "npm run build:check",
-    "test": "node test/client-build.mjs && node test/client-registration.mjs && node test/client-render.mjs && node test/ask-fold.mjs && node test/verify.mjs && node test/shutdown-route.mjs",
+    "test": "node test/client-build.mjs && node test/client-registration.mjs && node test/client-render.mjs && node test/ask-fold.mjs && node test/verify.mjs && node test/shutdown-route.mjs && node test/export-md-route.mjs",
     "preview": "node scripts/build-preview.mjs"
   },
   "dsh": {
