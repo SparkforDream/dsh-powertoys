@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Non-persistent store for one-shot turn-end alarm and auto-shutdown intents.
  */

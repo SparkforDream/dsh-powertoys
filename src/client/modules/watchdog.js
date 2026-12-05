@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * Module ⑧: Read-only Watchdog overlay (`watchdog`).
+ *
+ * Subscribes to `/powertoys/watchdog/stream` (SSE) while enabled, syncs user
+ * preferences to `/powertoys/watchdog/config`, renders Liquid Glass alert cards
+ * with matched evidence excerpts, and reuses `playAlert` + optional browser
+ * notifications. Intentionally NEVER offers an auto-abort or one-click stop
+ * button — jumping to the session lets the user decide with DSH's native Stop.
+ */
+import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { WatchdogIcon } from '../icons.js'
+import { playAlert } from '../audio.js'
+import {
+  useFeatureEnabled,
+  useNotifyConfig,
+  useWatchdogPrefs,
+} from '../stores/config.js'
+
+function syncWatchdogConfigToHost(enabled, prefs) {
+  if (typeof fetch !== 'function') return Promise.resolve(false)
+  return fetch('powertoys/watchdog/config', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      enabled: enabled === true,
+      sensitivity: prefs.sensitivity,
+      budgetTokens: prefs.budgetTokens,
+      ringOnCritical: prefs.ringOnCritical,
+      ringOnWarning: prefs.ringOnWarning,
+      desktopNotify: prefs.desktopNotify,
+    }),
+  })
+    .then(res => res.ok)
+    .catch(() => false)
+}
+
+function dismissWatchdogAlertOnHost(sessionId, alertId) {
+  if (typeof fetch !== 'function') return Promise.resolve(false)
+  return fetch('powertoys/watchdog/dismiss', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId, alertId }),
+  })
+    .then(res => res.ok)
+    .catch(() => false)
+}
+
+function fireDesktopNotification(alert, onOpenSession) {
+  if (typeof window.Notification !== 'function') return
+  if (window.Notification.permission !== 'granted') return
+  try {
+    const prefix = alert.severity === 'critical' ? '⚠️ ' : '💭 '
+    const body = alert.excerpt
+      ? `${alert.summary}\n「${alert.excerpt}」`
+      : alert.summary
+    const n = new window.Notification(`${prefix}${alert.title}`, {
+      body,
+      tag: `dsh-powertoys-watchdog:${alert.sessionId}`,
+    })
+    n.onclick = () => {
+      try { window.focus() } catch {}
+      if (typeof onOpenSession === 'function' && alert.sessionId) {
+        onOpenSession(alert.sessionId)
+      }
+      try { n.close() } catch {}
+    }
+  } catch {
+    // Notification constructor may throw in restricted webviews.
+  }
+}
+
+/**
+ * Pure presentation + SSE runtime component mounted in `shell.overlay`.
+ */
+export function WatchdogOverlay({ openSession }) {
+  const enabled = useFeatureEnabled('watchdog')
+  const prefs = useWatchdogPrefs()
+  const notifyConfig = useNotifyConfig()
+  const [alerts, setAlerts] = useState([])
+  const notifiedIdsRef = useRef(new Set())
+  const notifyConfigRef = useRef(notifyConfig)
+  const prefsRef = useRef(prefs)
+  const openSessionRef = useRef(openSession)
+
+  notifyConfigRef.current = notifyConfig
+  prefsRef.current = prefs
+  openSessionRef.current = openSession
+
+  const applyIncomingAlerts = useCallback(nextList => {
+    const list = Array.isArray(nextList) ? nextList : []
+    setAlerts(list)
+    const activeIds = new Set(list.map(a => a.id))
+    // Keep notifiedIds bounded to active alerts
+    for (const id of notifiedIdsRef.current) {
+      if (!activeIds.has(id)) notifiedIdsRef.current.delete(id)
+    }
+    const p = prefsRef.current
+    const nCfg = notifyConfigRef.current
+    for (const alert of list) {
+      if (!alert || !alert.id || notifiedIdsRef.current.has(alert.id)) continue
+      notifiedIdsRef.current.add(alert.id)
+      const shouldRing = alert.severity === 'critical'
+        ? p.ringOnCritical !== false
+        : p.ringOnWarning === true
+      if (shouldRing) {
+        try {
+          playAlert(nCfg)
+        } catch {
+          // ignore audio failures in locked autoplay contexts
+        }
+      }
+      if (p.desktopNotify !== false && (alert.severity === 'critical' || p.ringOnWarning === true)) {
+        fireDesktopNotification(alert, openSessionRef.current)
+      }
+    }
+  }, [])
+
+  // Sync user config to host whenever feature switch or watchdog prefs change
+  useEffect(() => {
+    syncWatchdogConfigToHost(enabled, prefs)
+  }, [
+    enabled,
+    prefs.sensitivity,
+    prefs.budgetTokens,
+    prefs.ringOnCritical,
+    prefs.ringOnWarning,
+    prefs.desktopNotify,
+  ])
+
+  // Subscribe to SSE stream only while feature is enabled
+  useEffect(() => {
+    if (!enabled) {
+      setAlerts([])
+      notifiedIdsRef.current.clear()
+      return undefined
+    }
+
+    let disposed = false
+    let source = null
+    let pollTimer = null
+
+    const fetchStateOnce = () => {
+      if (typeof fetch !== 'function') return Promise.resolve(false)
+      return fetch('powertoys/watchdog/state')
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (disposed || !data || data.ok !== true) return false
+          applyIncomingAlerts(data.alerts)
+          return true
+        })
+        .catch(() => false)
+    }
+
+    if (typeof window.EventSource === 'function') {
+      try {
+        source = new window.EventSource('powertoys/watchdog/stream')
+        const onSnapshot = event => {
+          if (disposed) return
+          try {
+            const payload = JSON.parse(event.data)
+            if (payload && Array.isArray(payload.alerts)) {
+              applyIncomingAlerts(payload.alerts)
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        }
+        source.addEventListener('snapshot', onSnapshot)
+        source.onmessage = onSnapshot
+        // Also fetch initial state in case SSE handshake is delayed behind a proxy
+        fetchStateOnce()
+      } catch {
+        source = null
+      }
+    }
+
+    if (source === null) {
+      fetchStateOnce()
+      pollTimer = window.setInterval(() => {
+        if (!disposed) fetchStateOnce()
+      }, 4000)
+    }
+
+    return () => {
+      disposed = true
+      if (source !== null) {
+        try { source.close() } catch {}
+      }
+      if (pollTimer !== null) window.clearInterval(pollTimer)
+    }
+  }, [enabled, applyIncomingAlerts])
+
+  const handleDismiss = useCallback(alert => {
+    setAlerts(prev => prev.filter(item => item.id !== alert.id))
+    dismissWatchdogAlertOnHost(alert.sessionId, alert.id)
+  }, [])
+
+  const handleJump = useCallback(alert => {
+    if (typeof openSessionRef.current === 'function' && alert.sessionId) {
+      openSessionRef.current(alert.sessionId)
+    }
+  }, [])
+
+  if (!enabled || alerts.length === 0) return null
+
+  const visible = alerts.slice(0, 3)
+
+  return React.createElement('div', {
+    className: 'dsh-powertoys-wd-stack',
+    'data-powertoys-watchdog': 'true',
+    role: 'region',
+    'aria-label': '思考看门狗告警',
+  },
+    visible.map(alert => {
+      const isCritical = alert.severity === 'critical'
+      return React.createElement('section', {
+        key: alert.id,
+        className: 'dsh-powertoys-wd-card',
+        'data-severity': alert.severity,
+        'data-kind': alert.kind,
+        role: isCritical ? 'alert' : 'status',
+      },
+        React.createElement('div', { className: 'dsh-powertoys-wd-head' },
+          React.createElement('span', { className: 'dsh-powertoys-wd-ico', 'aria-hidden': 'true' },
+            React.createElement(WatchdogIcon),
+          ),
+          React.createElement('div', { className: 'dsh-powertoys-wd-title-wrap' },
+            React.createElement('strong', { className: 'dsh-powertoys-wd-title' }, alert.title),
+            React.createElement('div', { className: 'dsh-powertoys-wd-meta' },
+              React.createElement('span', { className: 'dsh-powertoys-wd-session', title: alert.sessionTitle },
+                alert.sessionTitle || alert.sessionId),
+              alert.isSubagent
+                ? React.createElement('span', { className: 'dsh-powertoys-wd-tag' }, '子代理')
+                : null,
+            ),
+          ),
+          React.createElement('span', {
+            className: 'dsh-powertoys-wd-badge',
+            'data-severity': alert.severity,
+          }, isCritical ? '确诊异常' : '温和提醒'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-wd-summary' }, alert.summary),
+        alert.excerpt
+          ? React.createElement('blockquote', { className: 'dsh-powertoys-wd-excerpt' }, `「${alert.excerpt}」`)
+          : null,
+        React.createElement('div', { className: 'dsh-powertoys-wd-actions' },
+          typeof openSession === 'function'
+            ? React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-wd-btn',
+              'data-primary': 'true',
+              'data-action': 'jump',
+              onClick: () => handleJump(alert),
+            }, '跳转该会话')
+            : null,
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-wd-btn',
+            'data-action': 'dismiss',
+            onClick: () => handleDismiss(alert),
+          }, '忽略本步'),
+        ),
+      )
+    }),
+  )
+}

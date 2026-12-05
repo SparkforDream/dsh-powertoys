@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ⑦: One-click Clean Markdown Exporter (`exportMd`).
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Injected stylesheet for all PowerToys UI surfaces.
  */
@@ -883,6 +884,154 @@ export const CSS = `
 .dsh-powertoys-about-note {
   font-size: 11.5px;
   color: var(--dsw-alias-label-secondary, rgba(233,233,236,.58));
+}
+
+/* Watchdog floating Liquid Glass alert stack */
+.dsh-powertoys-wd-stack {
+  position: fixed;
+  top: 56px;
+  right: 18px;
+  z-index: 9998;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(368px, calc(100vw - 28px));
+  pointer-events: none;
+}
+.dsh-powertoys-wd-card {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay, rgba(24, 26, 34, .88)) 88%, transparent);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  color: var(--dsw-alias-label-primary, #f2f4f8);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-border-primary, rgba(255,255,255,.16)) 85%, transparent);
+  box-shadow: 0 12px 32px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.12);
+}
+.dsh-powertoys-wd-card[data-severity="critical"] {
+  border-color: rgba(240, 101, 83, .62);
+  box-shadow: 0 12px 34px rgba(235, 92, 74, .22), inset 0 1px 0 rgba(255, 160, 148, .22);
+}
+.dsh-powertoys-wd-card[data-severity="warning"] {
+  border-color: rgba(242, 181, 68, .55);
+  box-shadow: 0 12px 32px rgba(242, 181, 68, .15), inset 0 1px 0 rgba(255, 224, 150, .18);
+}
+.dsh-powertoys-wd-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.dsh-powertoys-wd-ico {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(240, 101, 83, .18);
+  color: #f06553;
+}
+.dsh-powertoys-wd-card[data-severity="warning"] .dsh-powertoys-wd-ico {
+  background: rgba(242, 181, 68, .2);
+  color: #e6a229;
+}
+.dsh-powertoys-wd-title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-powertoys-wd-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.dsh-powertoys-wd-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, rgba(210,214,224,.72));
+}
+.dsh-powertoys-wd-session {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-powertoys-wd-tag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, .22);
+}
+.dsh-powertoys-wd-badge {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.dsh-powertoys-wd-badge[data-severity="critical"] {
+  background: rgba(240, 101, 83, .22);
+  color: #ff7c6b;
+}
+.dsh-powertoys-wd-badge[data-severity="warning"] {
+  background: rgba(242, 181, 68, .22);
+  color: #eab042;
+}
+.dsh-powertoys-wd-summary {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.dsh-powertoys-wd-excerpt {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  background: rgba(128, 128, 128, .12);
+  border-left: 2.5px solid rgba(240, 101, 83, .65);
+  color: var(--dsw-alias-label-secondary, inherit);
+  word-break: break-word;
+}
+.dsh-powertoys-wd-card[data-severity="warning"] .dsh-powertoys-wd-excerpt {
+  border-left-color: rgba(242, 181, 68, .65);
+}
+.dsh-powertoys-wd-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.dsh-powertoys-wd-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.28));
+  background: rgba(128, 128, 128, .14);
+  color: var(--dsw-alias-label-primary, inherit);
+  transition: filter .14s, background .14s;
+}
+.dsh-powertoys-wd-btn:hover {
+  filter: brightness(1.08);
+}
+.dsh-powertoys-wd-btn[data-primary="true"] {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #4f8cff));
+  color: var(--dsw-alias-label-primary-foreground, #ffffff);
+  border-color: transparent;
 }
 `
 

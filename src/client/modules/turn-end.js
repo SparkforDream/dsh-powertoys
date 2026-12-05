@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ⑥: Non-persistent turn-end alarm and delayed Windows power actions (`turnEnd`).
  * Includes the frame-wide `TurnEndRuntime` overlay AND the `TurnEndComposerControls`

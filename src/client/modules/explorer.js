@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ①: Workspace folder opener button (`explorer`).
  */

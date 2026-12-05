@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ⑤: Repeating audible alert while any session awaits human input (`alert`).
  */

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Client plugin assembly: registers slots, overlays, settings, and shortcuts.
  */
@@ -11,6 +12,7 @@ import {
   FIND_ID,
   RELOAD_ID,
   TURNEND_ID,
+  WATCHDOG_ID,
 } from './constants.js'
 import { ensureStyle } from './styles.js'
 import { isFeatureEnabled } from './stores/config.js'
@@ -21,6 +23,7 @@ import { ExportMdButton } from './modules/export-md.js'
 import { PowerToysBadge } from './modules/duration.js'
 import { AlertRuntime } from './modules/alert.js'
 import { TurnEndComposerControls, TurnEndRuntime } from './modules/turn-end.js'
+import { WatchdogOverlay } from './modules/watchdog.js'
 import { PowerToysSettings } from './settings.js'
 
 /**
@@ -73,6 +76,18 @@ export function apply(ctx) {
     yield ctx.slots.register(
       { name: 'shell.overlay', id: TURNEND_ID },
       TurnEndRuntime,
+    )
+    // Read-only Watchdog alert stack for reasoning loops and tool stalls.
+    const WatchdogBound = () => WatchdogOverlay({
+      openSession: sessionId => {
+        if (typeof ctx.uiWorkspace?.openSession === 'function') {
+          ctx.uiWorkspace.openSession(sessionId)
+        }
+      },
+    })
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: WATCHDOG_ID },
+      WatchdogBound,
     )
   })
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Header utility SVG icon components.
  */
@@ -125,5 +126,17 @@ export function BilibiliIcon() {
     React.createElement('rect', { x: 2, y: 4.4, width: 12, height: 9.2, rx: 2.2 }),
     React.createElement('path', { d: 'M5.6 8.2v1.6' }),
     React.createElement('path', { d: 'M10.4 8.2v1.6' }),
+  )
+}
+
+/** Radar / pulse shield glyph for the Watchdog alert card. */
+export function WatchdogIcon() {
+  return React.createElement('svg', {
+    width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.45,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+  },
+    React.createElement('path', { d: 'M8 1.6 13.4 3.8v4.1c0 3.3-2.2 5.6-5.4 6.7-3.2-1.1-5.4-3.4-5.4-6.7V3.8L8 1.6Z' }),
+    React.createElement('path', { d: 'M5.2 8.4h1.4l1-2.2 1.2 3.8.9-1.6h1.2' }),
   )
 }

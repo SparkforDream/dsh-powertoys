@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * IndexedDB custom audio clip storage (with legacy migration) and Web Audio playback.
  */

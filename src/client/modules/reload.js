@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ②: Header Reload & DSH Lifecycle menu (`reload`).
  *

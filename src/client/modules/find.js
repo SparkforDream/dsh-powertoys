@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ③: In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
  */

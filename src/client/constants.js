@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Shared constants, slot IDs, storage keys, and declarative module registry.
  */
@@ -11,6 +12,7 @@ export const RELOAD_ID = 'powertoys:reload'
 export const ALERT_ID = 'powertoys:alert'
 export const TURNEND_ID = 'powertoys:turnend'
 export const COMPOSER_TURNEND_ID = 'powertoys:composer-turnend'
+export const WATCHDOG_ID = 'powertoys:watchdog'
 export const STYLE_ID = 'dsh-powertoys-style'
 export const PANEL_ID = 'dsh-powertoys-panel'
 export const FIND_OPEN_EVENT = 'dsh-powertoys:find-open'
@@ -21,6 +23,7 @@ export const FEATURES_KEY = 'dsh-powertoys:features'
 export const NOTIFY_KEY = 'dsh-powertoys:notify'
 export const EXPORT_PREFS_KEY = 'dsh-powertoys:export'
 export const FIND_PREFS_KEY = 'dsh-powertoys:find'
+export const WATCHDOG_PREFS_KEY = 'dsh-powertoys:watchdog'
 export const AUDIO_DB = 'dsh-powertoys-audio'
 export const AUDIO_STORE = 'clips'
 export const CUSTOM_CLIP = 'custom'
@@ -84,6 +87,13 @@ export const MODULES = [
     slotId: TURNEND_ID,
     title: '本轮结束提醒与电源动作',
     description: '支持在输入框快捷开关或设置页开启：本轮输出完成后响铃提醒，或延迟执行关机、睡眠、休眠。每次触发后自动复位。',
+    defaultEnabled: true,
+  },
+  {
+    id: 'watchdog',
+    slotId: WATCHDOG_ID,
+    title: '思考看门狗（雷霆大思考报警）',
+    description: '只读旁路监听思考流与工具调用：实时揪出复读死循环、原地打转、穷举空转与工具死循环，弹卡展示命中原句并支持响铃提醒（不自动中断流）。',
     defaultEnabled: true,
   },
 ]

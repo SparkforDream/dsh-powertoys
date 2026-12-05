@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Persisted feature toggle & alert configuration stores (with legacy migration).
  */
@@ -10,6 +11,7 @@ import {
   LEGACY_FEATURES_KEY,
   LEGACY_NOTIFY_KEY,
   NOTIFY_KEY,
+  WATCHDOG_PREFS_KEY,
   readStorageJson,
   sanitizeFeatures,
   writeStorageJson,
@@ -207,6 +209,36 @@ export function sanitizeFindPrefs(raw) {
   return out
 }
 
+export const WATCHDOG_SENSITIVITY_OPTIONS = [
+  { id: 'conservative', label: '保守（极少打扰，适合重度长推理）' },
+  { id: 'standard', label: '标准（推荐，中英双语均衡）' },
+  { id: 'sensitive', label: '敏感（更早介入，适合快模型/省额度）' },
+]
+
+export const DEFAULT_WATCHDOG_PREFS = {
+  sensitivity: 'standard',
+  budgetTokens: 10000,
+  ringOnCritical: true,
+  ringOnWarning: false,
+  desktopNotify: true,
+}
+
+export function sanitizeWatchdogPrefs(raw) {
+  const out = { ...DEFAULT_WATCHDOG_PREFS }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  if (raw.sensitivity === 'conservative' || raw.sensitivity === 'standard' || raw.sensitivity === 'sensitive') {
+    out.sensitivity = raw.sensitivity
+  }
+  if (Number.isFinite(raw.budgetTokens)) {
+    const n = Math.round(raw.budgetTokens)
+    out.budgetTokens = n <= 0 ? 0 : Math.min(60000, Math.max(3000, n))
+  }
+  if (typeof raw.ringOnCritical === 'boolean') out.ringOnCritical = raw.ringOnCritical
+  if (typeof raw.ringOnWarning === 'boolean') out.ringOnWarning = raw.ringOnWarning
+  if (typeof raw.desktopNotify === 'boolean') out.desktopNotify = raw.desktopNotify
+  return out
+}
+
 function createSimplePersistedStore(key, defaults, sanitize) {
   let snapshot = { value: sanitize(readStorageJson(key)) }
   const listeners = new Set()
@@ -240,6 +272,11 @@ export const findPrefsStore = createSimplePersistedStore(
   FIND_PREFS_KEY,
   DEFAULT_FIND_PREFS,
   sanitizeFindPrefs,
+)
+export const watchdogPrefsStore = createSimplePersistedStore(
+  WATCHDOG_PREFS_KEY,
+  DEFAULT_WATCHDOG_PREFS,
+  sanitizeWatchdogPrefs,
 )
 
 export function isFeatureEnabled(id) {
@@ -278,11 +315,19 @@ export function useFindPrefs() {
   return snapshot.value
 }
 
+/** Subscribe a component to Watchdog detector preferences. */
+export function useWatchdogPrefs() {
+  const [snapshot, setSnapshot] = useState(() => watchdogPrefsStore.getSnapshot())
+  useEffect(() => watchdogPrefsStore.subscribe(() => setSnapshot(watchdogPrefsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
 export function resetAllConfig() {
   featureStore.reset({ syncNotify: false })
   notifyStore.reset({ syncFeatures: false })
   exportPrefsStore.reset()
   findPrefsStore.reset()
+  watchdogPrefsStore.reset()
   // One-shot intents are not persisted, but "恢复默认" must also drop an
   // armed switch: leaving the machine set to power off after a reset would
   // be the worst possible surprise.

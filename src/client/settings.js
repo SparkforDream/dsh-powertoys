@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Settings → DSH PowerToys modular control panel.
  */
@@ -7,6 +8,7 @@ import { BilibiliIcon, GitHubIcon } from './icons.js'
 import { clipDel, clipGet, clipPut, playAlert } from './audio.js'
 import {
   BUILTIN_SOUNDS,
+  WATCHDOG_SENSITIVITY_OPTIONS,
   exportPrefsStore,
   featureStore,
   findPrefsStore,
@@ -16,6 +18,8 @@ import {
   useFeatures,
   useFindPrefs,
   useNotifyConfig,
+  useWatchdogPrefs,
+  watchdogPrefsStore,
 } from './stores/config.js'
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from './stores/turn-end.js'
 import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-end.js'
@@ -33,6 +37,7 @@ export function PowerToysSettings() {
   const config = useNotifyConfig()
   const findPrefs = useFindPrefs()
   const exportPrefs = useExportPrefs()
+  const watchdogPrefs = useWatchdogPrefs()
   const turnEndState = useTurnEnd()
   const turnEnd = turnEndState.value
   const notice = turnEndState.notice
@@ -505,6 +510,114 @@ export function PowerToysSettings() {
     )
   }
 
+  const renderWatchdogSubSettings = () => {
+    const wdDisabled = features.watchdog === false
+    const notifPerm = typeof window.Notification === 'function' ? window.Notification.permission : 'unsupported'
+    const switchRow = (id, label, desc, key) => React.createElement('div', { className: 'dsh-powertoys-field' },
+      React.createElement('div', { className: 'dsh-powertoys-field-label' },
+        React.createElement('b', null, label),
+        React.createElement('small', null, desc),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field-body' },
+        React.createElement('label', { className: 'dsh-powertoys-switch' },
+          React.createElement('input', {
+            id,
+            type: 'checkbox',
+            'data-watchdog-pref': key,
+            'aria-label': label,
+            checked: watchdogPrefs[key] === true,
+            disabled: wdDisabled,
+            onChange: event => watchdogPrefsStore.set({ [key]: event.target.checked }),
+          }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+            watchdogPrefs[key] === true ? '已开启' : '已关闭'),
+        ),
+      ),
+    )
+
+    return React.createElement('div', {
+      className: 'dsh-powertoys-sub',
+      'data-disabled': wdDisabled ? 'true' : 'false',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '检测灵敏度'),
+          React.createElement('small', null, '按混合词元流统一衡量中英文思考；保守档更耐长推理，敏感档更早介入'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('select', {
+            'data-watchdog-pref': 'sensitivity',
+            'aria-label': '检测灵敏度',
+            value: watchdogPrefs.sensitivity,
+            disabled: wdDisabled,
+            onChange: event => watchdogPrefsStore.set({ sensitivity: event.target.value }),
+          },
+            WATCHDOG_SENSITIVITY_OPTIONS.map(opt => React.createElement('option', { key: opt.id, value: opt.id }, opt.label)),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '单步预算提醒上限'),
+          React.createElement('small', null, '单步纯思考超此估算 Token 时弹温和提醒（10k 约中文 1.3 万字 / 英文 4 万字符，填 0 关闭）'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('input', {
+            type: 'number',
+            min: 0,
+            max: 60000,
+            step: 1000,
+            'data-watchdog-pref': 'budgetTokens',
+            'aria-label': '单步预算提醒上限',
+            value: watchdogPrefs.budgetTokens,
+            disabled: wdDisabled,
+            onChange: event => {
+              const value = Number(event.target.value)
+              if (Number.isFinite(value)) watchdogPrefsStore.set({ budgetTokens: value })
+            },
+          }),
+          React.createElement('span', { className: 'dsh-powertoys-num' }, 'tok'),
+        ),
+      ),
+      switchRow('dsh-powertoys-wd-ring-critical', '确诊异常时响铃', '复读、打转或工具死循环时复用当前提示音立即提醒', 'ringOnCritical'),
+      switchRow('dsh-powertoys-wd-ring-warning', '温和预警也响铃', '疑似发散或单步预算超限时默认仅弹卡片，开启后同步响铃', 'ringOnWarning'),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '系统桌面通知'),
+          React.createElement('small', null, notifPerm === 'denied'
+            ? '系统通知权限已被拒绝，请在浏览器/系统设置中允许'
+            : '切到其他窗口时弹出系统通知，点击可跳回异常会话'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          notifPerm === 'default'
+            ? React.createElement('button', {
+              type: 'button',
+              disabled: wdDisabled,
+              onClick: () => {
+                try { window.Notification.requestPermission() } catch {}
+              },
+            }, '授权通知')
+            : null,
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-wd-desktop-notify',
+              type: 'checkbox',
+              'data-watchdog-pref': 'desktopNotify',
+              'aria-label': '系统桌面通知',
+              checked: watchdogPrefs.desktopNotify === true,
+              disabled: wdDisabled,
+              onChange: event => watchdogPrefsStore.set({ desktopNotify: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              watchdogPrefs.desktopNotify === true ? '已开启' : '已关闭'),
+          ),
+        ),
+      ),
+    )
+  }
+
   return React.createElement('div', { className: 'dsh-powertoys-settings' },
     React.createElement('div', { className: 'dsh-powertoys-settings-head' },
       React.createElement('div', { className: 'dsh-powertoys-settings-title' }, 'DSH PowerToys'),
@@ -549,6 +662,7 @@ export function PowerToysSettings() {
           mod.id === 'exportMd' ? renderExportMdSubSettings() : null,
           mod.id === 'alert' ? renderAlertSubSettings() : null,
           mod.id === 'turnEnd' ? renderTurnEndSubSettings() : null,
+          mod.id === 'watchdog' ? renderWatchdogSubSettings() : null,
         )
       }),
     ),

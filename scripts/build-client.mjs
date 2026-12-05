@@ -49,6 +49,7 @@ export const MANIFEST = [
   'modules/duration.js',
   'modules/alert.js',
   'modules/turn-end.js',
+  'modules/watchdog.js',
   'settings.js',
   'index.js',
 ]
@@ -202,20 +203,23 @@ export function buildClientSource() {
     sections.push(`    // ==== src/client/${relFile} ====\n${indentBlock(stripped, 4)}`)
   }
 
-  const header = `/**
+  const header = `// SPDX-License-Identifier: AGPL-3.0-only
+/**
  * dsh-powertoys — browser half (AUTO-GENERATED, DO NOT EDIT DIRECTLY).
  *
  * Edit the modular sources under \`src/client/\` and run \`npm run build\`
  * (\`node scripts/build-client.mjs\`) to regenerate this bundle.
  *
- * Six PowerToys-style modular utilities, one package, each toggleable live
+ * Eight PowerToys-style modular utilities, one package, each toggleable live
  * from Settings → DSH PowerToys without a page reload:
  *   1. 会话耗时徽章 (\`duration\`, header utilities)
  *   2. 工作区目录按钮 (\`explorer\`, header utilities)
- *   3. 会话内查找 (\`find\`, header utilities + shell.overlay + shortcut + Ctrl/Cmd+Shift+F)
- *   4. 刷新页面按钮 (\`reload\`, header utilities)
- *   5. 需要确认时重复提醒 (\`alert\`, shell.overlay)
- *   6. 本轮结束提醒与自动关机 (\`turnEnd\`, shell.overlay)
+ *   3. 会话内查找与大纲导航 (\`find\`, header utilities + shell.overlay + shortcut + Ctrl/Cmd+Shift+F)
+ *   4. 一键导出纯净 Markdown (\`exportMd\`, header utilities)
+ *   5. 刷新与进程控制菜单 (\`reload\`, header utilities)
+ *   6. 需要确认时重复提醒 (\`alert\`, shell.overlay)
+ *   7. 本轮结束提醒与电源动作 (\`turnEnd\`, composer + shell.overlay)
+ *   8. 思考看门狗 (\`watchdog\`, read-only side-channel overlay)
  *
  * Nothing here imports anything: the shipped client bundle runs each plugin
  * inside \`window.__ModuleLoader__.load\`, where only \`require\` for a fixed set

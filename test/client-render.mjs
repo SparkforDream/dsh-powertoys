@@ -540,7 +540,34 @@ function loadPlugin(initialStorage = {}, options = {}) {
     return entry
   }
 
+  const openedSessions = []
+  const sseSources = []
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url
+      this.listeners = new Map()
+      this.closed = false
+      sseSources.push(this)
+    }
+    addEventListener(name, fn) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set())
+      this.listeners.get(name).add(fn)
+    }
+    emit(name, payload) {
+      const ev = { data: typeof payload === 'string' ? payload : JSON.stringify(payload) }
+      for (const fn of this.listeners.get(name) ?? []) fn(ev)
+      if (name === 'message' && typeof this.onmessage === 'function') this.onmessage(ev)
+    }
+    close() {
+      this.closed = true
+    }
+  }
+  windowStub.EventSource = FakeEventSource
+
   const ctx = {
+    uiWorkspace: {
+      openSession(id) { openedSessions.push(id) },
+    },
     effect(factory) { const dispose = factory(); return () => { if (typeof dispose === 'function') dispose() } },
     inject(services, factory) {
       if (services.includes('shortcuts')) {
@@ -592,6 +619,8 @@ function loadPlugin(initialStorage = {}, options = {}) {
     fetchLog,
     downloadedFiles,
     copiedTexts,
+    openedSessions,
+    sseSources,
     getReloadCalls: () => reloadCalls,
     dispatchFindOpen(seed = '') {
       windowStub.dispatchEvent(new FakeCustomEvent('dsh-powertoys:find-open', { detail: { seed } }))
@@ -659,28 +688,28 @@ const tree = settings.tree
 
 const inputs = find(tree, n => n.type === 'input').map(n => n.props)
 const moduleCheckboxes = inputs.filter(p => p.type === 'checkbox' && p['data-module'] !== undefined)
-const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd']
-check('has one toggle per module', moduleCheckboxes.length, 7)
+const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog']
+check('has one toggle per module', moduleCheckboxes.length, 8)
 check('covers every module id', moduleCheckboxes.map(p => p['data-module']), moduleIds)
 check('all module toggles default to on', moduleCheckboxes.every(p => p.checked === true), true)
 
 const cards = find(tree, n => n.props?.className === 'dsh-powertoys-module')
-check('renders one card per module', cards.length, 7)
+check('renders one card per module', cards.length, 8)
 check('every module card has a title and description', cards.every(card =>
   find(card, n => n.type === 'b').length >= 1 && find(card, n => n.type === 'small').length >= 1,
 ), true)
 
 // The alert module contributes two numeric fields; the turn-end module adds
-// three more (repeat interval, repeat cap, shutdown delay).
+// three more (repeat interval, repeat cap, shutdown delay); watchdog adds one (budgetTokens).
 const numberInputs = inputs.filter(p => p.type === 'number')
 check('alert module has two number fields', numberInputs.slice(0, 2).length, 2)
-check('turn-end module adds three number fields', numberInputs.length, 5)
+check('turn-end + watchdog add four number fields', numberInputs.length, 6)
 check('has a volume slider', inputs.filter(p => p.type === 'range').length, 1)
 check('interval defaults to 15s', numberInputs[0]?.value, 15)
 check('volume defaults to 60%', inputs.find(p => p.type === 'range')?.value, 0.6)
 
 const selects = find(tree, n => n.type === 'select')
-check('sound and power-action pickers present', selects.length, 2)
+check('sound, power-action, and watchdog sensitivity pickers present', selects.length, 3)
 const soundSelect = find(find(tree, n => n.props?.['data-module'] === 'alert')[0], n => n.type === 'select')[0]
 check('offers 4 sounds (3 built-in + custom)', soundSelect.children.length, 4)
 const powerSelect = find(tree, n => n.props?.['data-role'] === 'turnend-power-action')[0]
@@ -1721,6 +1750,65 @@ console.log('\nfind outline — questions/errors list, filter, jump & sub-toggle
 
   outFindBar.unmount()
   outSettings.unmount()
+}
+
+/* ==================================================================== */
+/* 12. watchdog overlay & SSE alert cards (v0.7.0)                      */
+/* ==================================================================== */
+console.log('\nwatchdog overlay & SSE:')
+{
+  const wdHost = loadPlugin()
+  const wdSettings = wdHost.mount(wdHost.byId['powertoys'].component, { close() {} })
+  const wdOverlay = wdHost.mount(wdHost.byId['powertoys:watchdog'].component, {})
+  await wdHost.flush()
+
+  check('watchdog opens SSE connection when enabled', wdHost.sseSources.length, 1)
+  check('watchdog renders nothing while no alerts are active', wdOverlay.tree, null)
+
+  // Push a critical alert via SSE
+  wdHost.sseSources[0].emit('snapshot', {
+    ok: true,
+    alerts: [
+      {
+        id: 'wd-1',
+        sessionId: 'sess-loop',
+        sessionTitle: '长推理排查',
+        isSubagent: true,
+        severity: 'critical',
+        kind: 'reasoning-periodic',
+        title: '检测到思考复读循环',
+        summary: '末尾 120 字片段连续重复 ×4（本步约 4.2k tok）',
+        excerpt: '等等，我再确认一遍这个边界条件',
+      },
+    ],
+  })
+  await wdHost.flush()
+
+  const wdCards = find(wdOverlay.tree, n => n.props?.className === 'dsh-powertoys-wd-card')
+  check('watchdog renders alert card on SSE snapshot', wdCards.length, 1)
+  check('watchdog card displays evidence excerpt', find(wdOverlay.tree, n => n.type === 'blockquote').length, 1)
+  check('watchdog critical alert triggers audible alarm', wdHost.audioLog.length >= 1, true)
+  // Must NEVER include any stop/abort button
+  const allBtnTexts = find(wdOverlay.tree, n => n.type === 'button').map(n => n.children[0])
+  check('watchdog card has jump & dismiss buttons only (no stop button)', allBtnTexts, ['跳转该会话', '忽略本步'])
+
+  // Clicking jump calls ctx.uiWorkspace.openSession
+  find(wdOverlay.tree, n => n.type === 'button' && n.props?.['data-action'] === 'jump')[0].props.onClick()
+  check('clicking jump calls openSession with target sessionId', wdHost.openedSessions, ['sess-loop'])
+
+  // Clicking dismiss clears card optimistically and POSTs /powertoys/watchdog/dismiss
+  find(wdOverlay.tree, n => n.type === 'button' && n.props?.['data-action'] === 'dismiss')[0].props.onClick()
+  await wdHost.flush()
+  check('clicking dismiss removes alert card immediately', wdOverlay.tree, null)
+  check('dismiss posts to powertoys/watchdog/dismiss', wdHost.fetchLog.some(r => String(r.url).includes('powertoys/watchdog/dismiss')), true)
+
+  // Disabling watchdog in Settings closes SSE stream immediately
+  getModuleCheckbox(wdSettings.tree, 'watchdog').props.onChange({ target: { checked: false } })
+  await wdHost.flush()
+  check('disabling watchdog closes EventSource stream', wdHost.sseSources[0].closed, true)
+
+  wdOverlay.unmount()
+  wdSettings.unmount()
 }
 
 console.log('')

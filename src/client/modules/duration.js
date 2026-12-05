@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Module ④: Honest AI working duration badge and breakdown popover (`duration`).
  */

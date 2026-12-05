@@ -11,14 +11,14 @@
   <img src="https://img.shields.io/badge/Dependencies-Zero-0078D4?style=flat-square" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/Node-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 20" />
   <a href="https://space.bilibili.com/178820690"><img src="https://img.shields.io/badge/Bilibili-%E8%A7%86%E9%A2%91%E6%BC%94%E7%A4%BA-fb7299?style=flat-square&logo=bilibili&logoColor=white" alt="Bilibili" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0 License" /></a>
 </p>
 
 <p>
   <a href="#快速安装">快速安装</a> ·
   <a href="#为什么需要-dsh-powertoys">核心场景</a> ·
   <a href="#体验对比">体验对比</a> ·
-  <a href="#七大核心模块">七大模块</a> ·
+  <a href="#八大核心模块">八大模块</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#安全与防误触设计">安全设计</a> ·
   <a href="#开发者与源码">源码构建</a> ·
@@ -107,10 +107,11 @@ New-Item -ItemType Junction `
 | **会话查找与大纲导航** | 默认查找易搜到折叠思考过程；长对话回溯靠滚轮硬翻 | 会话内高亮查找（默认仅搜可见正文），内嵌液态玻璃大纲抽屉按「提问 / 报错」一键瞬移定位 |
 | **对话归档与目录访问** | 原生导出为原始 JSONL 日志包，人工难阅读；找产物需手翻路径 | 顶部下载图标弹出液态玻璃菜单一键导出/复制纯净 `.md`（可选折叠思考与工具、附带 AI 耗时）；文件夹按钮一键直达工作区 |
 | **插件更新与重启** | 需手动关窗口重开或找进程重启 | 右上角刷新按钮升级为液态玻璃菜单：一键刷新页面、重启 DSH（桌面端）、关闭 DSH（均带二次确认） |
+| **雷霆大思考 / 死循环防护** | 模型在折叠思考区复读发散数万字白烧额度，肉眼难以及时发现 | 只读旁路思考看门狗实时监测中英混合词元流与估算 Token，发现复读死循环或超额发散立即弹出红/黄证据卡片并联动响铃与桌面通知（不擅自强停） |
 
 ---
 
-## 七大核心模块
+## 八大核心模块
 
 所有模块均可在 **设置 → DSH PowerToys** 中独立开启或关闭，并支持一键「恢复默认」：
 
@@ -123,6 +124,7 @@ New-Item -ItemType Junction `
 | **刷新与控制菜单** (`reload`) | 会话头部刷新按钮 | 点击展开液态玻璃菜单，集中提供「刷新页面」「重启 DSH（桌面端专属，Web 端自动置灰）」「关闭 DSH」，重启与关闭带菜单内二次确认 |
 | **需要确认时重复提醒** (`alert`) | 设置 → DSH PowerToys | 出现审批或提问弹窗时立即响铃并按设定间隔重复提醒，处理后自动停止；内置 3 种提示音，支持导入 4 MB 以内本地音频与音量调节 |
 | **本轮结束提醒与电源动作** (`turnEnd`) | 输入框工具栏 / 设置页 | 输入框右下角快捷开关 + 液态玻璃二级菜单：全部运行中会话空闲后自动响铃，或按反悔倒计时执行 **关机 / 睡眠 / 休眠**（自动检测 `hiberfil.sys`） |
+| **思考看门狗** (`watchdog`) | 全局只读旁路 / 设置页 | 实时监测模型思考流复读退化与发散超额，按红（确认死循环）/ 黄（温和预警）分级弹出带原始证据摘录的提示条，可选联动响铃与桌面通知，纯只读不强停模型 |
 
 <details>
 <summary><b>展开查看：提醒与定时电源完整参数表</b></summary>
@@ -211,7 +213,9 @@ DSH PowerToys 采用 **零外部依赖** 的宿主路由 + 模块化 ESM 前端�
 │       ├── stats-projection.js  # 会话事件流耗时投影（powertoysStats）
 │       ├── shutdown.js          # /powertoys/shutdown 电源路由与 hiberfil.sys 检测
 │       ├── lifecycle.js         # /powertoys/lifecycle 进程重启与关闭路由
-│       └── export-md.js         # /powertoys/export-md 完整会话 Markdown 导出路由
+│       ├── export-md.js         # /powertoys/export-md 完整会话 Markdown 导出路由
+│       ├── watchdog-detector.js # 跨模型/中英混合词元思考退化与发散检测算法
+│       └── watchdog.js          # /powertoys/watchdog/* 只读旁路监听与 SSE 推送
 ├── src/client/
 │   ├── index.js                 # 前端模块注册入口
 │   ├── constants.js             # 模块清单与存储键定义
@@ -219,7 +223,7 @@ DSH PowerToys 采用 **零外部依赖** 的宿主路由 + 模块化 ESM 前端�
 │   ├── styles.js                # 界面与 Liquid Glass 液态玻璃样式表
 │   ├── audio.js                 # 内置合成音与 IndexedDB 自定义音效引擎
 │   ├── stores/                  # 配置状态与 turnEnd 状态管理
-│   └── modules/                 # duration / explorer / find / export-md / reload / alert / turn-end
+│   └── modules/                 # duration / explorer / find / export-md / reload / alert / turn-end / watchdog
 ├── scripts/
 │   ├── build-client.mjs         # 零依赖 ESM 前端打包与五重静态检查
 │   ├── build-preview.mjs        # 预览截图生成脚本
@@ -271,6 +275,7 @@ $env:DSH_POWERTOYS_NO_LIFECYCLE = "1"
 
 完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
+- **[`v0.7.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.7.0)**：新增第八大模块 **思考看门狗（Watchdog）**（纯只读旁路实时检测中英双语思考复读死循环与发散超额，提供红/黄分级证据卡片、三档灵敏度与预算软帽，联动响铃与桌面通知、绝不擅自强停）；自本版本起许可证切换为 **AGPL-3.0-only**。
 - **[`v0.6.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.6.0)**：新增一键导出纯净 Markdown 独立模块（液态玻璃勾选菜单 + 完整日志读取 + 复制/下载）、会话内查找内置长会话大纲导航（跳提问 / 跳报错 + 二级独立开关）、修复浅色/白主色主题按钮对比度并声明 `engines.dsh >=0.2.2-0`。
 - **[`v0.5.2`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.5.2)**：输入框新增液态玻璃快捷响铃与电源开关、支持关机/睡眠/休眠自选与休眠文件自动检测、右上角升级为刷新/重启/关闭 DSH 液态玻璃菜单、加固已触发关机倒计时取消入口。
 - **[`v0.5.1`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.5.1)**：新增本轮结束闹铃弹窗、自动关机倒计时与一键取消卡片、多会话全空闲防误触与干跑演练模式。
@@ -284,4 +289,8 @@ $env:DSH_POWERTOYS_NO_LIFECYCLE = "1"
 
 ## License
 
-[MIT](./LICENSE)
+本项目自 `v0.7.0` 起采用 **[GNU AGPL-3.0-only](./LICENSE)** 开源协议（Copyright © SparkforDream）：
+
+- **日常安装与自用免费无限制**：个人或团队在本地桌面端或自用 DSH 环境中安装、使用本插件，不受任何限制。
+- **二次开发与网络服务边界**：若基于 `v0.7.0` 及后续版本进行二次开发分发，或将修改后的版本通过网络对外提供服务，须遵守 AGPL-3.0 协议同步开源修改源码并保留原作者署名。
+- **历史版本边界**：`v0.6.0` 及更早发布的历史版本仍沿用原 MIT 协议，不受本次切换影响。
