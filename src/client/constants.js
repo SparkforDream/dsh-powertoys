@@ -93,7 +93,7 @@ export const MODULES = [
     id: 'watchdog',
     slotId: WATCHDOG_ID,
     title: '思考看门狗（雷霆大思考报警）',
-    description: '只读旁路监听思考流与工具调用：实时揪出复读死循环、原地打转、穷举空转与工具死循环，弹卡展示命中原句并支持响铃提醒（不自动中断流）。',
+    description: '只读旁路监听思考流、回复正文与工具调用：实时揪出复读死循环、正文刷屏、工具交替乒乓、跨工具连续报错与整轮累计空转，弹卡展示命中原句并支持本轮静音与响铃（绝不擅自强停）。',
     defaultEnabled: true,
   },
 ]

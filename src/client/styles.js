@@ -992,6 +992,41 @@ export const CSS = `
   line-height: 1.45;
   color: var(--dsw-alias-label-primary, inherit);
 }
+.dsh-powertoys-wd-metrics {
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(128, 128, 128, .10);
+  color: var(--dsw-alias-label-secondary, rgba(210,214,224,.78));
+  font-variant-numeric: tabular-nums;
+}
+.dsh-powertoys-wd-status-bar {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.22));
+  background: rgba(128, 128, 128, .08);
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dsh-powertoys-wd-history summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-weight: 600;
+}
+.dsh-powertoys-wd-history-list {
+  margin: 6px 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+}
 .dsh-powertoys-wd-excerpt {
   margin: 0;
   padding: 6px 9px;

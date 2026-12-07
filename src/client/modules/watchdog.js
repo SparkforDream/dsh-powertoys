@@ -29,21 +29,49 @@ function syncWatchdogConfigToHost(enabled, prefs) {
       ringOnCritical: prefs.ringOnCritical,
       ringOnWarning: prefs.ringOnWarning,
       desktopNotify: prefs.desktopNotify,
+      detectTextLoop: prefs.detectTextLoop !== false,
+      detectToolLoop: prefs.detectToolLoop !== false,
+      detectTurnChurn: prefs.detectTurnChurn !== false,
     }),
   })
     .then(res => res.ok)
     .catch(() => false)
 }
 
-function dismissWatchdogAlertOnHost(sessionId, alertId) {
+function dismissWatchdogAlertOnHost(sessionId, alertId, scope = 'step') {
   if (typeof fetch !== 'function') return Promise.resolve(false)
   return fetch('powertoys/watchdog/dismiss', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, alertId }),
+    body: JSON.stringify({ sessionId, alertId, scope }),
   })
     .then(res => res.ok)
     .catch(() => false)
+}
+
+function watchdogCategoryLabel(alert) {
+  const cat = alert?.category || ''
+  const kind = String(alert?.kind || '')
+  if (cat === 'text' || kind.startsWith('text-')) return '正文复读'
+  if (cat === 'tool' || kind.startsWith('tool-')) return '工具循环'
+  if (cat === 'turn' || kind.startsWith('turn-')) return '整轮空转'
+  return '思考监控'
+}
+
+function formatWatchdogTurnStats(turnStats) {
+  if (!turnStats || typeof turnStats !== 'object') return ''
+  const parts = []
+  const tok = Number(turnStats.reasoningTokens) || 0
+  const steps = Number(turnStats.reasoningSteps) || 0
+  const tools = Number(turnStats.toolCalls) || 0
+  const errs = Number(turnStats.errorCalls) || 0
+  if (tok > 0) {
+    const label = tok >= 1000 ? `${(tok / 1000).toFixed(1)}k tok` : `${tok} tok`
+    parts.push(steps > 1 ? `思考 ${label}（${steps} 步）` : `思考 ${label}`)
+  }
+  if (tools > 0) parts.push(`工具 ${tools} 次`)
+  if (errs > 0) parts.push(`失败 ${errs} 次`)
+  return parts.join(' · ')
 }
 
 function fireDesktopNotification(alert, onOpenSession) {
@@ -193,7 +221,12 @@ export function WatchdogOverlay({ openSession }) {
 
   const handleDismiss = useCallback(alert => {
     setAlerts(prev => prev.filter(item => item.id !== alert.id))
-    dismissWatchdogAlertOnHost(alert.sessionId, alert.id)
+    dismissWatchdogAlertOnHost(alert.sessionId, alert.id, 'step')
+  }, [])
+
+  const handleMuteTurn = useCallback(alert => {
+    setAlerts(prev => prev.filter(item => item.sessionId !== alert.sessionId))
+    dismissWatchdogAlertOnHost(alert.sessionId, alert.id, 'turn')
   }, [])
 
   const handleJump = useCallback(alert => {
@@ -230,6 +263,7 @@ export function WatchdogOverlay({ openSession }) {
             React.createElement('div', { className: 'dsh-powertoys-wd-meta' },
               React.createElement('span', { className: 'dsh-powertoys-wd-session', title: alert.sessionTitle },
                 alert.sessionTitle || alert.sessionId),
+              React.createElement('span', { className: 'dsh-powertoys-wd-tag' }, watchdogCategoryLabel(alert)),
               alert.isSubagent
                 ? React.createElement('span', { className: 'dsh-powertoys-wd-tag' }, '子代理')
                 : null,
@@ -241,6 +275,12 @@ export function WatchdogOverlay({ openSession }) {
           }, isCritical ? '确诊异常' : '温和提醒'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-wd-summary' }, alert.summary),
+        (() => {
+          const turnLine = formatWatchdogTurnStats(alert.turnStats)
+          return turnLine
+            ? React.createElement('div', { className: 'dsh-powertoys-wd-metrics' }, `本轮累计：${turnLine}`)
+            : null
+        })(),
         alert.excerpt
           ? React.createElement('blockquote', { className: 'dsh-powertoys-wd-excerpt' }, `「${alert.excerpt}」`)
           : null,
@@ -254,6 +294,13 @@ export function WatchdogOverlay({ openSession }) {
               onClick: () => handleJump(alert),
             }, '跳转该会话')
             : null,
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-wd-btn',
+            'data-action': 'mute-turn',
+            title: '本轮内不再提醒此会话，下一轮提问自动恢复',
+            onClick: () => handleMuteTurn(alert),
+          }, '本轮静音'),
           React.createElement('button', {
             type: 'button',
             className: 'dsh-powertoys-wd-btn',

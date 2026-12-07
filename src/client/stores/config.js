@@ -221,6 +221,9 @@ export const DEFAULT_WATCHDOG_PREFS = {
   ringOnCritical: true,
   ringOnWarning: false,
   desktopNotify: true,
+  detectTextLoop: true,
+  detectToolLoop: true,
+  detectTurnChurn: true,
 }
 
 export function sanitizeWatchdogPrefs(raw) {
@@ -236,6 +239,9 @@ export function sanitizeWatchdogPrefs(raw) {
   if (typeof raw.ringOnCritical === 'boolean') out.ringOnCritical = raw.ringOnCritical
   if (typeof raw.ringOnWarning === 'boolean') out.ringOnWarning = raw.ringOnWarning
   if (typeof raw.desktopNotify === 'boolean') out.desktopNotify = raw.desktopNotify
+  if (typeof raw.detectTextLoop === 'boolean') out.detectTextLoop = raw.detectTextLoop
+  if (typeof raw.detectToolLoop === 'boolean') out.detectToolLoop = raw.detectToolLoop
+  if (typeof raw.detectTurnChurn === 'boolean') out.detectTurnChurn = raw.detectTurnChurn
   return out
 }
 

@@ -44,6 +44,7 @@ export function PowerToysSettings() {
   const alertEnabled = features.alert !== false && config.enabled
   const [clipName, setClipName] = useState('')
   const [clipWarning, setClipWarning] = useState('')
+  const [wdSnapshot, setWdSnapshot] = useState(null)
   const inputRef = useRef(null)
 
   // The clip itself lives in IndexedDB (a data URL is far past the
@@ -63,6 +64,19 @@ export function PowerToysSettings() {
       void rehydrateShutdownFromHost()
     }
   }, [])
+
+  // Fetch read-only Watchdog runtime overview when Settings opens (best-effort)
+  useEffect(() => {
+    if (features.watchdog === false || typeof fetch !== 'function') return undefined
+    let alive = true
+    fetch('powertoys/watchdog/state')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (alive && data && data.ok === true) setWdSnapshot(data)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [features.watchdog])
 
   const set = patch => notifyStore.set(patch)
 
@@ -580,8 +594,11 @@ export function PowerToysSettings() {
           React.createElement('span', { className: 'dsh-powertoys-num' }, 'tok'),
         ),
       ),
+      switchRow('dsh-powertoys-wd-detect-text', '检测正文复读死循环', '回复正文末尾出现周期复读、编号套娃或刷屏时预警（正常长文与代码块不打扰）', 'detectTextLoop'),
+      switchRow('dsh-powertoys-wd-detect-tool', '检测工具循环与报错风暴', '捕获同参空转、A↔B 交替乒乓循环与跨工具连续报错', 'detectToolLoop'),
+      switchRow('dsh-powertoys-wd-detect-turn', '整轮累计空转温和提醒', '跨多步累计超高思考体量或高频工具空转时温和提示（默认仅弹卡片）', 'detectTurnChurn'),
       switchRow('dsh-powertoys-wd-ring-critical', '确诊异常时响铃', '复读、打转或工具死循环时复用当前提示音立即提醒', 'ringOnCritical'),
-      switchRow('dsh-powertoys-wd-ring-warning', '温和预警也响铃', '疑似发散或单步预算超限时默认仅弹卡片，开启后同步响铃', 'ringOnWarning'),
+      switchRow('dsh-powertoys-wd-ring-warning', '温和预警也响铃', '疑似发散、单步超限或整轮空转时默认仅弹卡片，开启后同步响铃', 'ringOnWarning'),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '系统桌面通知'),
@@ -615,6 +632,27 @@ export function PowerToysSettings() {
           ),
         ),
       ),
+      wdSnapshot && wdSnapshot.stats
+        ? React.createElement('div', { className: 'dsh-powertoys-wd-status-bar', 'data-watchdog-status': 'true' },
+          React.createElement('div', { className: 'dsh-powertoys-wd-status-row' },
+            React.createElement('span', null,
+              `只读旁路运行中：监测 ${wdSnapshot.stats.trackedSessions ?? 0} 个会话 · 活跃流 ${wdSnapshot.stats.activeStreams ?? 0} · 累计预警 ${wdSnapshot.stats.totalAlertsRaised ?? 0} 次`
+              + ((wdSnapshot.stats.mutedSessions ?? 0) > 0 ? ` · 本轮静音 ${wdSnapshot.stats.mutedSessions}` : '')),
+          ),
+          Array.isArray(wdSnapshot.recentHistory) && wdSnapshot.recentHistory.length > 0
+            ? React.createElement('details', { className: 'dsh-powertoys-wd-history' },
+              React.createElement('summary', null, `最近触发记录（${wdSnapshot.recentHistory.length} 条，仅驻留内存）`),
+              React.createElement('ul', { className: 'dsh-powertoys-wd-history-list' },
+                wdSnapshot.recentHistory.slice(0, 5).map(item => React.createElement('li', { key: item.id },
+                  React.createElement('b', null, `[${item.severity === 'critical' ? '确诊' : '温和'}] ${item.title}`),
+                  ' · ',
+                  React.createElement('span', null, item.summary),
+                )),
+              ),
+            )
+            : null,
+        )
+        : null,
     )
   }
 

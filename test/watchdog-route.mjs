@@ -279,9 +279,15 @@ await test('authenticated HTTP/SSE routes enforce auth, push live snapshots, syn
     assert.equal(body.alerts.length, 0)
   }
 
-  // 5) POST /config updates sensitivity & budgetTokens
+  // 5) POST /config updates sensitivity, budgetTokens, and v0.7.1 dimension switches
   {
-    const { req, res, sendBody } = makeFakeReqRes('POST', { sensitivity: 'sensitive', budgetTokens: 8000 })
+    const { req, res, sendBody } = makeFakeReqRes('POST', {
+      sensitivity: 'sensitive',
+      budgetTokens: 8000,
+      detectTextLoop: true,
+      detectToolLoop: true,
+      detectTurnChurn: true,
+    })
     const p = routes.get('/powertoys/watchdog/config')(req, res)
     sendBody()
     await p
@@ -289,6 +295,87 @@ await test('authenticated HTTP/SSE routes enforce auth, push live snapshots, syn
     assert.equal(res.statusCode, 200)
     assert.equal(body.config.sensitivity, 'sensitive')
     assert.equal(body.config.budgetTokens, 8000)
+    assert.equal(body.config.detectTextLoop, true)
+  }
+
+  // 6) Assistant text-delta loop triggers text-periodic-repeat & records stats/history
+  const textSession = { id: 'sess-text', header: { title: '正文复读测试' } }
+  bus.emit('session/event', textSession, { type: 'turn/start', data: { turn: 1 } })
+  bus.emit('agent/assistant-stream', {
+    agent: { session: textSession },
+    frame: { type: 'start', attemptId: 'att-txt-1', turn: 1, step: 0 },
+  })
+  const repeatedText = '请先确认环境变量已经正确写入当前终端会话并重新执行验证命令。'
+  bus.emit('agent/assistant-stream', {
+    agent: { session: textSession },
+    frame: { type: 'chunk', attemptId: 'att-txt-1', chunk: { type: 'text-delta', text: repeatedText.repeat(6) } },
+  })
+  {
+    const { req, res } = makeFakeReqRes('GET')
+    await routes.get('/powertoys/watchdog/state')(req, res)
+    const snap = JSON.parse(res.chunks.join(''))
+    assert.equal(res.statusCode, 200)
+    assert.equal(snap.alerts.length, 1)
+    assert.equal(snap.alerts[0].category, 'text')
+    assert.equal(snap.alerts[0].kind, 'text-periodic-repeat')
+    assert.ok(snap.stats.trackedSessions >= 2)
+    assert.ok(snap.stats.totalAlertsRaised >= 2)
+    assert.ok(snap.recentHistory.length >= 2)
+  }
+
+  // 7) POST /dismiss with scope="turn" mutes the session for the rest of the turn,
+  //    then next turn/start automatically unmutes it
+  {
+    const { req, res, sendBody } = makeFakeReqRes('POST', { sessionId: 'sess-text', scope: 'turn' })
+    const p = routes.get('/powertoys/watchdog/dismiss')(req, res)
+    sendBody()
+    await p
+    const body = JSON.parse(res.chunks.join(''))
+    assert.equal(res.statusCode, 200)
+    assert.equal(body.dismissed, true)
+    assert.equal(body.scope, 'turn')
+    assert.equal(body.alerts.length, 0)
+    assert.equal(body.stats.mutedSessions, 1)
+  }
+  // Same turn: another tool error storm stays muted
+  for (let i = 1; i <= 5; i += 1) {
+    const tool = i % 2 === 0 ? 'edit_file' : 'run_command'
+    bus.emit('session/event', textSession, {
+      type: 'tool/call',
+      data: { callId: `m${i}`, name: tool, arguments: { step: i } },
+    })
+    bus.emit('session/event', textSession, {
+      type: 'tool/result',
+      data: { callId: `m${i}`, isError: true, error: `err ${i}` },
+    })
+  }
+  {
+    const { req, res } = makeFakeReqRes('GET')
+    await routes.get('/powertoys/watchdog/state')(req, res)
+    const snap = JSON.parse(res.chunks.join(''))
+    assert.equal(snap.alerts.length, 0)
+  }
+
+  // Next turn/start automatically unmutes and detects cross-tool error storm
+  bus.emit('session/event', textSession, { type: 'turn/start', data: { turn: 2 } })
+  for (let i = 1; i <= 4; i += 1) {
+    const tool = i % 2 === 0 ? 'edit_file' : 'run_command'
+    bus.emit('session/event', textSession, {
+      type: 'tool/call',
+      data: { callId: `u${i}`, name: tool, arguments: { step: i } },
+    })
+    bus.emit('session/event', textSession, {
+      type: 'tool/result',
+      data: { callId: `u${i}`, isError: true, error: `unmuted err ${i}` },
+    })
+  }
+  {
+    const { req, res } = makeFakeReqRes('GET')
+    await routes.get('/powertoys/watchdog/state')(req, res)
+    const snap = JSON.parse(res.chunks.join(''))
+    assert.equal(snap.alerts.length, 1)
+    assert.equal(snap.alerts[0].kind, 'tool-error-storm')
+    assert.equal(snap.stats.mutedSessions, 0)
   }
 
   sse.req.emit('close')

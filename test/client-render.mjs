@@ -1765,7 +1765,7 @@ console.log('\nwatchdog overlay & SSE:')
   check('watchdog opens SSE connection when enabled', wdHost.sseSources.length, 1)
   check('watchdog renders nothing while no alerts are active', wdOverlay.tree, null)
 
-  // Push a critical alert via SSE
+  // Push a critical alert via SSE (including v0.7.1 category & turnStats)
   wdHost.sseSources[0].emit('snapshot', {
     ok: true,
     alerts: [
@@ -1774,11 +1774,13 @@ console.log('\nwatchdog overlay & SSE:')
         sessionId: 'sess-loop',
         sessionTitle: '长推理排查',
         isSubagent: true,
+        category: 'reasoning',
         severity: 'critical',
         kind: 'reasoning-periodic',
         title: '检测到思考复读循环',
         summary: '末尾 120 字片段连续重复 ×4（本步约 4.2k tok）',
         excerpt: '等等，我再确认一遍这个边界条件',
+        turnStats: { reasoningTokens: 4200, reasoningSteps: 2, toolCalls: 3, errorCalls: 1 },
       },
     ],
   })
@@ -1787,20 +1789,57 @@ console.log('\nwatchdog overlay & SSE:')
   const wdCards = find(wdOverlay.tree, n => n.props?.className === 'dsh-powertoys-wd-card')
   check('watchdog renders alert card on SSE snapshot', wdCards.length, 1)
   check('watchdog card displays evidence excerpt', find(wdOverlay.tree, n => n.type === 'blockquote').length, 1)
+  check('watchdog card displays cumulative turn metrics bar', find(wdOverlay.tree, n => n.props?.className === 'dsh-powertoys-wd-metrics').length, 1)
   check('watchdog critical alert triggers audible alarm', wdHost.audioLog.length >= 1, true)
   // Must NEVER include any stop/abort button
   const allBtnTexts = find(wdOverlay.tree, n => n.type === 'button').map(n => n.children[0])
-  check('watchdog card has jump & dismiss buttons only (no stop button)', allBtnTexts, ['跳转该会话', '忽略本步'])
+  check('watchdog card has jump, mute-turn & dismiss buttons only (no stop button)', allBtnTexts, ['跳转该会话', '本轮静音', '忽略本步'])
 
   // Clicking jump calls ctx.uiWorkspace.openSession
   find(wdOverlay.tree, n => n.type === 'button' && n.props?.['data-action'] === 'jump')[0].props.onClick()
   check('clicking jump calls openSession with target sessionId', wdHost.openedSessions, ['sess-loop'])
 
-  // Clicking dismiss clears card optimistically and POSTs /powertoys/watchdog/dismiss
+  // Clicking mute-turn posts scope="turn" and hides card
+  find(wdOverlay.tree, n => n.type === 'button' && n.props?.['data-action'] === 'mute-turn')[0].props.onClick()
+  await wdHost.flush()
+  check('clicking mute-turn removes alert card immediately', wdOverlay.tree, null)
+  check('mute-turn posts scope=turn to powertoys/watchdog/dismiss', wdHost.fetchLog.some(r =>
+    String(r.url).includes('powertoys/watchdog/dismiss') && String(r.init?.body || '').includes('"scope":"turn"'),
+  ), true)
+
+  // Emit another alert to verify step dismiss as well
+  wdHost.sseSources[0].emit('snapshot', {
+    ok: true,
+    alerts: [
+      {
+        id: 'wd-2',
+        sessionId: 'sess-tool',
+        sessionTitle: '工具排查',
+        category: 'tool',
+        severity: 'critical',
+        kind: 'tool-pingpong',
+        title: '检测到工具交替死循环',
+        summary: '工具链 edit_file → run_command 交替空转 ×3 轮回',
+        excerpt: 'AssertionError',
+      },
+    ],
+  })
+  await wdHost.flush()
   find(wdOverlay.tree, n => n.type === 'button' && n.props?.['data-action'] === 'dismiss')[0].props.onClick()
   await wdHost.flush()
   check('clicking dismiss removes alert card immediately', wdOverlay.tree, null)
-  check('dismiss posts to powertoys/watchdog/dismiss', wdHost.fetchLog.some(r => String(r.url).includes('powertoys/watchdog/dismiss')), true)
+  check('dismiss posts scope=step to powertoys/watchdog/dismiss', wdHost.fetchLog.some(r =>
+    String(r.url).includes('powertoys/watchdog/dismiss') && String(r.init?.body || '').includes('"scope":"step"'),
+  ), true)
+
+  // Verify v0.7.1 dimension sub-toggles exist and persist in Settings
+  const wdTextToggle = find(wdSettings.tree, n => n.props?.['data-watchdog-pref'] === 'detectTextLoop')[0]
+  const wdToolToggle = find(wdSettings.tree, n => n.props?.['data-watchdog-pref'] === 'detectToolLoop')[0]
+  const wdTurnToggle = find(wdSettings.tree, n => n.props?.['data-watchdog-pref'] === 'detectTurnChurn')[0]
+  check('settings renders all 3 v0.7.1 watchdog dimension toggles', Boolean(wdTextToggle && wdToolToggle && wdTurnToggle), true)
+  wdTextToggle.props.onChange({ target: { checked: false } })
+  await wdHost.flush()
+  check('toggling detectTextLoop persists to watchdogPrefs storage', JSON.parse(wdHost.storage.get('dsh-powertoys:watchdog') || '{}').detectTextLoop, false)
 
   // Disabling watchdog in Settings closes SSE stream immediately
   getModuleCheckbox(wdSettings.tree, 'watchdog').props.onChange({ target: { checked: false } })

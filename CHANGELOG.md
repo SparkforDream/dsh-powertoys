@@ -2,6 +2,29 @@
 
 本文件记录 `dsh-powertoys` 各版本的功能新增、修复与行为变更。
 
+## [v0.7.1] - 2026-12-07 · 思考看门狗进阶版（正文复读 / 工具乒乓 / 报错风暴 / 本轮静音）
+
+把 `v0.7.0` 看门狗从「单步思考监控」升级为覆盖 **思考流 + 回复正文 + 工具链 + 整轮累计** 的全链路只读守卫，并新增一键「本轮静音」与设置页实时运行概览，照旧零侵入、绝不擅自强停。
+
+### ✨ 新增与体验升级
+- **正文输出复读死循环检测**：实时监测 `text-delta` 回复正文末尾的周期复读、编号套娃与句段刷屏（自动豁免代码块、表格与 diff，绝不对正常长文触发预算或发散误报）。
+- **工具交替乒乓与改-测报错振荡**：除相邻同参空转外，新增周期 2 / 周期 3 交替乒乓检测（`A → B → A → B` / `A → B → C`），并识别「改代码 → 跑测试报错 → 再改 → 再报错」的语义振荡循环。
+- **跨工具连续报错风暴**：连续多次调用不同工具仍全部失败时（保守 7 / 标准 5 / 敏感 4 次）立即弹红色警报并展示工具链与末次错误摘录，任一工具恢复成功后自动消除。
+- **整轮累计空转温和预警**：跨多步统计本轮累计估算思考量与工具调用/失败频次，防「每步短考 + 调工具」多步原地打转却绕过单步预算。
+- **本轮静音与可观测性升级**：
+  - 告警浮条新增分类标签、本轮累计计数条与「**本轮静音**」按钮（本轮彻底免打扰，下一轮提问自动恢复）；
+  - 设置页新增 3 枚检测维度独立开关（正文复读 / 工具循环与报错风暴 / 整轮累计空转）及只读实时监测状态条与内存中最近触发记录。
+
+<details>
+<summary>🔧 面向开发者：架构与接口变更</summary>
+
+- `lib/host/watchdog-detector.js` 新增 `evaluateTextWindow`、`detectToolPingPong`（周期 2/3 精确签名乒乓 + 名称级报错振荡）、跨工具 `tool-error-storm` 与 `evaluateTurnChurn`，并在 `DEFAULT_WATCHDOG_CONFIG` / `WATCHDOG_PRESETS` 增加 `detectTextLoop` / `detectToolLoop` / `detectTurnChurn` 及分档阈值。
+- `lib/host/watchdog.js` 扩展 `text-delta` 有界尾窗监测、整轮累计计数（`turnReasoningTokens` / `turnReasoningSteps` / `turnToolCalls` / `turnErrorCalls`）、`POST /powertoys/watchdog/dismiss` 支持 `scope: "step" | "turn"`，并在 `GET /powertoys/watchdog/state` 与 SSE 快照中补充 `stats` 与内存环形 `recentHistory`（上限 10 条）。
+- `src/client/modules/watchdog.js`、`src/client/settings.js`、`src/client/stores/config.js`、`src/client/styles.js` 同步升级并重打包 `lib/client.js`（18 模块）。
+- 扩展 `test/watchdog-detector.mjs`、`test/watchdog-route.mjs`、`test/client-render.mjs` 覆盖全部新增检测维度、静音与自动恢复逻辑。
+
+</details>
+
 ## [v0.7.0] - 2026-12-05 · 思考看门狗（雷霆大思考检测与预警）与 AGPL-3.0 协议切换
 
 专门治各种推理模型在折叠思考区里复读死循环、原地打转白烧额度的「雷霆大思考」——新增纯只读旁路思考看门狗，发现退化或发散超额第一时间弹出证据卡片提醒，同时不擅自强停，把决定权完全留给你。

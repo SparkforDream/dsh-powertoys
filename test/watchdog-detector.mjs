@@ -20,7 +20,9 @@ import {
   computeMixedTokenMetrics,
   estimateReasoningTokens,
   evaluateReasoningWindow,
+  evaluateTextWindow,
   evaluateToolLoop,
+  evaluateTurnChurn,
   sanitizeWatchdogConfig,
 } from '../lib/host/watchdog-detector.js'
 
@@ -201,6 +203,150 @@ test('sanitizeWatchdogConfig clamps out-of-range values safely', () => {
   assert.equal(cfg.ringOnWarning, true)
   assert.equal(sanitizeWatchdogConfig({ budgetTokens: 0 }).budgetTokens, 0)
   assert.equal(sanitizeWatchdogConfig({ budgetTokens: 500 }).budgetTokens, 3000)
+  assert.equal(sanitizeWatchdogConfig({ detectTextLoop: false, detectToolLoop: false, detectTurnChurn: false }).detectTextLoop, false)
+})
+
+test('detects assistant text output periodic & numbered loops without false-positive on long docs/code', () => {
+  const repeatedBlock = '请注意检查配置文件中的端口映射关系并确保服务已经重启生效。'
+  const textLoop = '下面给出详细说明：\n' + repeatedBlock.repeat(6)
+  const periodicRes = evaluateTextWindow({ tailWindow: textLoop, totalChars: textLoop.length })
+  assert.equal(periodicRes?.severity, 'critical')
+  assert.equal(periodicRes?.kind, 'text-periodic-repeat')
+
+  const numberedText = Array.from({ length: 8 }, (_, i) =>
+    `${i + 1}. 再次确认第 ${i + 1} 项配置参数已经正确加载并同步到本地缓存。`,
+  ).join('\n')
+  const numRes = evaluateTextWindow({ tailWindow: numberedText, totalChars: numberedText.length })
+  assert.equal(numRes?.severity, 'critical')
+  assert.equal(numRes?.kind, 'text-numbered-loop')
+
+  // Disabled switch returns null
+  assert.equal(
+    evaluateTextWindow({ tailWindow: textLoop, totalChars: textLoop.length }, { detectTextLoop: false }),
+    null,
+  )
+
+  // Healthy long technical article with code fences and tables must NEVER trigger
+  const healthyDoc = [
+    '# Architecture Overview',
+    '```js',
+    'const value = computeHash(input)',
+    'const value = computeHash(input)',
+    'const value = computeHash(input)',
+    'const value = computeHash(input)',
+    'const value = computeHash(input)',
+    '```',
+    '| Step | Module | Status |',
+    '| --- | --- | --- |',
+    '| 1 | detector | ready |',
+    '| 2 | route | ready |',
+    'Here we explain the distinct phases of compilation, linking, packaging, and verification across Windows and macOS targets with concrete CLI flags and runtime constraints.',
+  ].join('\n')
+  assert.equal(evaluateTextWindow({ tailWindow: healthyDoc, totalChars: 30000 }), null)
+})
+
+test('detects alternating tool ping-pong cycles (period 2, period 3, and error-coupled edit/test oscillation)', () => {
+  const sigA = buildToolSignature('read_file', { path: 'src/a.js' })
+  const sigB = buildToolSignature('grep_search', { query: 'foo' })
+  const sigC = buildToolSignature('run_command', { cmd: 'npm test' })
+
+  // Exact period-2 ping-pong (3 cycles = 6 calls)
+  const pp2 = []
+  for (let i = 0; i < 3; i += 1) {
+    pp2.push({ name: 'read_file', sig: sigA, argPreview: '{"path":"src/a.js"}', settled: true, isError: false })
+    pp2.push({ name: 'grep_search', sig: sigB, argPreview: '{"query":"foo"}', settled: true, isError: false })
+  }
+  const pp2Res = evaluateToolLoop(pp2)
+  assert.equal(pp2Res?.severity, 'critical')
+  assert.equal(pp2Res?.kind, 'tool-pingpong')
+  assert.ok(pp2Res.summary.includes('read_file → grep_search'))
+
+  // Healthy 2-cycle read/edit alternation without errors must NOT false-positive
+  assert.equal(evaluateToolLoop(pp2.slice(0, 4)), null)
+
+  // Exact period-3 ping-pong (sensitive requires 2 cycles = 6 calls)
+  const pp3 = []
+  for (let i = 0; i < 2; i += 1) {
+    pp3.push({ name: 'read_file', sig: sigA, settled: true, isError: false })
+    pp3.push({ name: 'grep_search', sig: sigB, settled: true, isError: false })
+    pp3.push({ name: 'run_command', sig: sigC, settled: true, isError: false })
+  }
+  const pp3Res = evaluateToolLoop(pp3, { sensitivity: 'sensitive' })
+  assert.equal(pp3Res?.severity, 'critical')
+  assert.equal(pp3Res?.kind, 'tool-pingpong')
+
+  // Error-coupled edit/test oscillation even when edit arguments tweak slightly each cycle
+  const osc = []
+  for (let i = 1; i <= 3; i += 1) {
+    osc.push({
+      name: 'edit_file',
+      sig: buildToolSignature('edit_file', { path: 'src/x.js', attempt: i }),
+      settled: true,
+      isError: false,
+    })
+    osc.push({
+      name: 'run_command',
+      sig: buildToolSignature('run_command', { cmd: 'npm test' }),
+      settled: true,
+      isError: true,
+      errorPreview: `AssertionError: expected 2 to equal 3 (try ${i})`,
+    })
+  }
+  const oscRes = evaluateToolLoop(osc)
+  assert.equal(oscRes?.severity, 'critical')
+  assert.equal(oscRes?.kind, 'tool-pingpong')
+  assert.ok(oscRes.excerpt.includes('AssertionError'))
+})
+
+test('detects cross-tool consecutive error storm and respects detectToolLoop toggle', () => {
+  const tools = ['run_command', 'edit_file', 'read_file', 'grep_search', 'run_command']
+  const storm = tools.map((name, i) => ({
+    name,
+    sig: buildToolSignature(name, { step: i }),
+    settled: true,
+    isError: true,
+    errorPreview: `Failure #${i + 1} in ${name}`,
+  }))
+  const stormRes = evaluateToolLoop(storm)
+  assert.equal(stormRes?.severity, 'critical')
+  assert.equal(stormRes?.kind, 'tool-error-storm')
+  assert.ok(stormRes.summary.includes('连续 5 次'))
+
+  assert.equal(evaluateToolLoop(storm, { detectToolLoop: false }), null)
+})
+
+test('detects cumulative multi-step turn reasoning & tool churn gently', () => {
+  // Single step must NOT trigger multi-step turn reasoning churn
+  assert.equal(
+    evaluateTurnChurn({ reasoningTokens: 35000, reasoningSteps: 1, toolCalls: 0, errorCalls: 0 }),
+    null,
+  )
+
+  const reasonChurn = evaluateTurnChurn({
+    reasoningTokens: 32000,
+    reasoningSteps: 5,
+    toolCalls: 4,
+    errorCalls: 0,
+  })
+  assert.equal(reasonChurn?.severity, 'warning')
+  assert.equal(reasonChurn?.kind, 'turn-reasoning-churn')
+
+  const toolChurn = evaluateTurnChurn({
+    reasoningTokens: 4000,
+    reasoningSteps: 2,
+    toolCalls: 36,
+    errorCalls: 3,
+  })
+  assert.equal(toolChurn?.severity, 'warning')
+  assert.equal(toolChurn?.kind, 'turn-tool-churn')
+
+  assert.equal(
+    evaluateTurnChurn(
+      { reasoningTokens: 40000, reasoningSteps: 6, toolCalls: 40, errorCalls: 5 },
+      { detectTurnChurn: false },
+    ),
+    null,
+  )
 })
 
 console.log(`\n${passed} watchdog detector test(s) passed.`)
