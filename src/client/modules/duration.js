@@ -5,7 +5,8 @@
 import { React, useEffect, useMemo, useRef, useState } from '../react.js'
 import { PANEL_ID } from '../constants.js'
 import { precise, span } from '../format.js'
-import { useFeatureEnabled } from '../stores/config.js'
+import { useFeatureEnabled, useHubMode } from '../stores/config.js'
+import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 /* ---------------- ② duration badge (unchanged contract) ---------------- */
 
@@ -15,7 +16,7 @@ import { useFeatureEnabled } from '../stores/config.js'
  * @param nodes - loaded chat nodes of the current Session.
  * @returns figures shaped like the projection's view.
  */
-function foldNodes(nodes) {
+export function foldNodes(nodes) {
   let llmMs = 0
   let toolMs = 0
   let askMs = 0
@@ -80,6 +81,8 @@ function foldNodes(nodes) {
 
 export function PowerToysBadge({ useProjection, useChat }) {
   const enabled = useFeatureEnabled('duration')
+  const hubMode = useHubMode()
+  const concealed = useSlotConcealed('duration')
   const stats = useProjection('powertoysStats')
   const nodes = useChat(s => s.legacy.nodes)
   const fallback = useMemo(
@@ -173,7 +176,7 @@ export function PowerToysBadge({ useProjection, useChat }) {
     [tools],
   )
 
-  if (!enabled) return null
+  if (!enabled || hubMode) return null
 
   if (source === undefined || source === null) {
     // Neither the projection nor the window fold has data yet. Show a
@@ -181,6 +184,8 @@ export function PowerToysBadge({ useProjection, useChat }) {
     return React.createElement('button', {
       type: 'button',
       className: 'dsh-powertoys-badge',
+      'data-pt-flight-id': 'duration',
+      style: concealed ? { visibility: 'hidden' } : undefined,
       'data-live': 'false',
       title: '会话耗时：正在读取…',
       disabled: true,
@@ -194,6 +199,8 @@ export function PowerToysBadge({ useProjection, useChat }) {
     ref: anchorRef,
     type: 'button',
     className: 'dsh-powertoys-badge',
+    'data-pt-flight-id': 'duration',
+    style: concealed ? { visibility: 'hidden' } : undefined,
     'data-live': openStep === null ? 'false' : 'true',
     title: '本会话 AI 实际工作时长（不含等待你审批和回答的时间）',
     'aria-expanded': open,

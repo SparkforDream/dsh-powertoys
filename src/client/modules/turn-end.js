@@ -5,10 +5,12 @@
  * quick switches (with Liquid Glass popovers) mounted inside the chat composer bar.
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { hostRouteUrl } from '../constants.js'
 import { BellIcon, PowerIcon } from '../icons.js'
 import { playAlert } from '../audio.js'
-import { BUILTIN_SOUNDS, notifyStore, useFeatureEnabled, useNotifyConfig } from '../stores/config.js'
+import { BUILTIN_SOUNDS, notifyStore, useFeatureEnabled, useHubMode, useNotifyConfig } from '../stores/config.js'
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from '../stores/turn-end.js'
+import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 /**
  * Watch one Session's `running` flag and act once when it falls to false.
@@ -31,7 +33,7 @@ function powerActionLabel(action) {
 
 export async function rehydrateShutdownFromHost() {
   try {
-    const res = await fetch('powertoys/shutdown')
+    const res = await fetch(hostRouteUrl('powertoys/shutdown'))
     if (!res.ok) return null
     const body = await res.json().catch(() => null)
     if (body === null) return null
@@ -53,7 +55,7 @@ export async function cancelShutdownOnHost() {
   const label = powerActionLabel(currentAction)
   turnEndStore.setStatus('cancel', { tone: '', text: `正在取消自动${label}…` })
   try {
-    const response = await fetch('powertoys/shutdown', {
+    const response = await fetch(hostRouteUrl('powertoys/shutdown'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ cancel: true }),
@@ -147,7 +149,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
     const label = powerActionLabel(action)
     turnEndStore.setStatus('shutdown', { tone: '', text: `正在请求${label}（延迟 ${delaySeconds} 秒）…` })
     try {
-      const response = await fetch('powertoys/shutdown', {
+      const response = await fetch(hostRouteUrl('powertoys/shutdown'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ delaySeconds, action }),
@@ -402,6 +404,8 @@ export function TurnEndRuntime({ useSessionStatus }) {
  */
 export function TurnEndComposerControls() {
   const enabled = useFeatureEnabled('turnEnd')
+  const hubMode = useHubMode()
+  const concealed = useSlotConcealed('turnEnd')
   const notifyConfig = useNotifyConfig()
   const { value: turnEnd, busy, shutdown, capabilities } = useTurnEnd()
   const [openPopover, setOpenPopover] = useState(null)
@@ -452,7 +456,7 @@ export function TurnEndComposerControls() {
     }
   }, [turnEnd.shutdownArmed])
 
-  if (!enabled) return null
+  if (!enabled || hubMode) return null
 
   const powerLabel = powerActionLabel(turnEnd.powerAction)
   const hibernateSupported = capabilities?.hibernate?.supported !== false
@@ -464,6 +468,8 @@ export function TurnEndComposerControls() {
     ref: wrapRef,
     className: 'dsh-powertoys-composer-group',
     'data-role': 'composer-turnend-controls',
+    'data-pt-flight-id': 'turnEnd',
+    style: concealed ? { visibility: 'hidden' } : undefined,
   },
     React.createElement('button', {
       type: 'button',

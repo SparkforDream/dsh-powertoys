@@ -4,13 +4,16 @@
  */
 import { useEffect, useState } from '../react.js'
 import {
+  BOOKMARKS_KEY,
   DEFAULT_FEATURES,
   EXPORT_PREFS_KEY,
   FEATURES_KEY,
   FIND_PREFS_KEY,
+  LAYOUT_PREFS_KEY,
   LEGACY_FEATURES_KEY,
   LEGACY_NOTIFY_KEY,
   NOTIFY_KEY,
+  SNIPPETS_KEY,
   WATCHDOG_PREFS_KEY,
   readStorageJson,
   sanitizeFeatures,
@@ -245,6 +248,84 @@ export function sanitizeWatchdogPrefs(raw) {
   return out
 }
 
+export const DEFAULT_LAYOUT_PREFS = {
+  hubMode: false,
+}
+
+export function sanitizeLayoutPrefs(raw) {
+  const out = { ...DEFAULT_LAYOUT_PREFS }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  if (typeof raw.hubMode === 'boolean') out.hubMode = raw.hubMode
+  return out
+}
+
+export const DEFAULT_SNIPPETS = [
+  {
+    id: 'builtin-conclusion',
+    title: '结论先行 + 给证据',
+    group: '通用',
+    content: '先给明确结论与关键改动清单，再附验证证据（命令输出/文件路径/行号），不做过程寒暄。{{cursor}}',
+  },
+  {
+    id: 'builtin-review',
+    title: '严苛代码审查',
+    group: '研发',
+    content: '请以资深工程师视角审查当前改动，重点排查边界条件、竞态、性能退化与安全隐患，按严重度列出可落地修复建议：\n{{cursor}}',
+  },
+  {
+    id: 'builtin-rootcause',
+    title: '先定位根因再动手',
+    group: '排错',
+    content: '先不要猜着改代码：请先读取相关日志与调用链，给出可复现的根因证据，确认后再提出最小修复方案。\n{{cursor}}',
+  },
+  {
+    id: 'builtin-tests',
+    title: '补齐边界单测',
+    group: '研发',
+    content: '请为本次改动补齐正常路径、空值/越界与异常恢复的自动化单元测试，并运行全量测试确认全部通过。{{cursor}}',
+  },
+]
+
+export function sanitizeSnippetItem(raw, fallbackIndex = 0) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 48) : ''
+  const content = typeof raw.content === 'string' ? raw.content.slice(0, 4000) : ''
+  if (!title || !content.trim()) return null
+  const group = typeof raw.group === 'string' && raw.group.trim()
+    ? raw.group.trim().slice(0, 20)
+    : '常用'
+  const id = typeof raw.id === 'string' && raw.id.trim()
+    ? raw.id.trim().slice(0, 64)
+    : `snip-${Date.now()}-${fallbackIndex}`
+  return { id, title, group, content }
+}
+
+export function sanitizeSnippets(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_SNIPPETS.map(item => ({ ...item }))
+  const out = []
+  const seen = new Set()
+  for (let i = 0; i < raw.length && out.length < 40; i += 1) {
+    const clean = sanitizeSnippetItem(raw[i], i)
+    if (clean === null || seen.has(clean.id)) continue
+    seen.add(clean.id)
+    out.push(clean)
+  }
+  return out
+}
+
+export function sanitizeBookmarks(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (let i = 0; i < raw.length && out.length < 120; i += 1) {
+    const key = typeof raw[i] === 'string' ? raw[i].trim().slice(0, 160) : ''
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(key)
+  }
+  return out
+}
+
 function createSimplePersistedStore(key, defaults, sanitize) {
   let snapshot = { value: sanitize(readStorageJson(key)) }
   const listeners = new Set()
@@ -284,6 +365,103 @@ export const watchdogPrefsStore = createSimplePersistedStore(
   DEFAULT_WATCHDOG_PREFS,
   sanitizeWatchdogPrefs,
 )
+export const layoutPrefsStore = createSimplePersistedStore(
+  LAYOUT_PREFS_KEY,
+  DEFAULT_LAYOUT_PREFS,
+  sanitizeLayoutPrefs,
+)
+
+function createArrayPersistedStore(key, defaultFactory, sanitize) {
+  const initialRaw = readStorageJson(key)
+  let snapshot = { value: initialRaw === null ? defaultFactory() : sanitize(initialRaw) }
+  const listeners = new Set()
+  const commit = next => {
+    const clean = sanitize(next)
+    snapshot = { value: clean }
+    writeStorageJson(key, clean)
+    for (const listener of listeners) listener()
+  }
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    replace(next) {
+      commit(next)
+    },
+    reset() {
+      commit(defaultFactory())
+    },
+  }
+}
+
+const rawSnippetsStore = createArrayPersistedStore(
+  SNIPPETS_KEY,
+  () => DEFAULT_SNIPPETS.map(item => ({ ...item })),
+  sanitizeSnippets,
+)
+
+export const snippetsStore = {
+  getSnapshot: () => rawSnippetsStore.getSnapshot(),
+  subscribe: listener => rawSnippetsStore.subscribe(listener),
+  add(draft) {
+    const current = rawSnippetsStore.getSnapshot().value
+    const clean = sanitizeSnippetItem({
+      id: `snip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      ...draft,
+    }, current.length)
+    if (clean === null) return null
+    rawSnippetsStore.replace([clean, ...current])
+    return clean
+  },
+  update(id, patch) {
+    const current = rawSnippetsStore.getSnapshot().value
+    const next = current.map(item => {
+      if (item.id !== id) return item
+      return sanitizeSnippetItem({ ...item, ...patch, id }, 0) ?? item
+    })
+    rawSnippetsStore.replace(next)
+  },
+  remove(id) {
+    const current = rawSnippetsStore.getSnapshot().value
+    rawSnippetsStore.replace(current.filter(item => item.id !== id))
+  },
+  reset() {
+    rawSnippetsStore.reset()
+  },
+}
+
+const rawBookmarksStore = createArrayPersistedStore(
+  BOOKMARKS_KEY,
+  () => [],
+  sanitizeBookmarks,
+)
+
+export const bookmarksStore = {
+  getSnapshot: () => rawBookmarksStore.getSnapshot(),
+  subscribe: listener => rawBookmarksStore.subscribe(listener),
+  has(key) {
+    return rawBookmarksStore.getSnapshot().value.includes(key)
+  },
+  toggle(key) {
+    const clean = typeof key === 'string' ? key.trim().slice(0, 160) : ''
+    if (!clean) return false
+    const current = rawBookmarksStore.getSnapshot().value
+    if (current.includes(clean)) {
+      rawBookmarksStore.replace(current.filter(item => item !== clean))
+      return false
+    }
+    rawBookmarksStore.replace([clean, ...current])
+    return true
+  },
+  clear() {
+    rawBookmarksStore.replace([])
+  },
+  reset() {
+    rawBookmarksStore.reset()
+  },
+}
 
 export function isFeatureEnabled(id) {
   return featureStore.getSnapshot().value[id] !== false
@@ -328,12 +506,41 @@ export function useWatchdogPrefs() {
   return snapshot.value
 }
 
+/** Subscribe a component to layout preferences (`hubMode`). */
+export function useLayoutPrefs() {
+  const [snapshot, setSnapshot] = useState(() => layoutPrefsStore.getSnapshot())
+  useEffect(() => layoutPrefsStore.subscribe(() => setSnapshot(layoutPrefsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+/** True when unified paper-box Hub Mode is active (packs all header & composer controls). */
+export function useHubMode() {
+  return useLayoutPrefs().hubMode === true
+}
+
+/** Subscribe a component to the local prompt snippets list. */
+export function useSnippets() {
+  const [snapshot, setSnapshot] = useState(() => snippetsStore.getSnapshot())
+  useEffect(() => snippetsStore.subscribe(() => setSnapshot(snippetsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+/** Subscribe a component to saved outline bookmark keys. */
+export function useBookmarks() {
+  const [snapshot, setSnapshot] = useState(() => bookmarksStore.getSnapshot())
+  useEffect(() => bookmarksStore.subscribe(() => setSnapshot(bookmarksStore.getSnapshot())), [])
+  return snapshot.value
+}
+
 export function resetAllConfig() {
   featureStore.reset({ syncNotify: false })
   notifyStore.reset({ syncFeatures: false })
   exportPrefsStore.reset()
   findPrefsStore.reset()
   watchdogPrefsStore.reset()
+  layoutPrefsStore.reset()
+  snippetsStore.reset()
+  bookmarksStore.reset()
   // One-shot intents are not persisted, but "恢复默认" must also drop an
   // armed switch: leaving the machine set to power off after a reset would
   // be the worst possible surprise.

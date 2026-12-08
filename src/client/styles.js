@@ -1068,6 +1068,528 @@ export const CSS = `
   color: var(--dsw-alias-label-primary-foreground, #ffffff);
   border-color: transparent;
 }
+
+/* ---------------- v0.8.0: Outline Bookmarks ---------------- */
+.dsh-powertoys-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dsh-powertoys-outline-row .dsh-powertoys-outline-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dsh-powertoys-outline-star {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, rgba(160,164,174,.65));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color .14s, background .14s, transform .14s;
+}
+.dsh-powertoys-outline-star:hover {
+  background: rgba(128, 128, 128, .16);
+  color: #f0b429;
+}
+.dsh-powertoys-outline-star[data-starred="true"] {
+  color: #f0b429;
+}
+
+/* ---------------- v0.8.0: Snippets Composer Popover & Admin ---------------- */
+.dsh-powertoys-snippets-popover {
+  width: min(340px, calc(100vw - 24px));
+  right: 0;
+  bottom: calc(100% + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dsh-powertoys-glass-mini-btn {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.28));
+  background: rgba(128, 128, 128, .12);
+  color: var(--dsw-alias-label-primary, inherit);
+  cursor: pointer;
+}
+.dsh-powertoys-snippet-search,
+.dsh-powertoys-snippet-form input,
+.dsh-powertoys-snippet-form textarea,
+.dsh-powertoys-snippet-admin-add input,
+.dsh-powertoys-snippet-admin-body {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.28));
+  background: color-mix(in srgb, var(--dsw-alias-bg-secondary, rgba(128,128,128,.1)) 75%, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  padding: 6px 9px;
+  font-size: 12px;
+  font-family: inherit;
+}
+.dsh-powertoys-snippet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dsh-powertoys-snippet-form-row,
+.dsh-powertoys-snippet-admin-add {
+  display: flex;
+  gap: 6px;
+}
+.dsh-powertoys-snippet-form-row .is-group,
+.dsh-powertoys-snippet-admin-add .is-group {
+  width: 82px;
+  flex: 0 0 82px;
+}
+.dsh-powertoys-snippet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.dsh-powertoys-snippet-pick {
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(128, 128, 128, .08);
+  color: var(--dsw-alias-label-primary, inherit);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: background .12s, border-color .12s;
+}
+.dsh-powertoys-snippet-pick:hover {
+  background: rgba(128, 128, 128, .17);
+  border-color: var(--dsw-alias-border-secondary, rgba(128,128,128,.26));
+}
+.dsh-powertoys-snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.dsh-powertoys-snippet-group {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, .18);
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dsh-powertoys-snippet-pick small {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, rgba(160,164,174,.78));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-powertoys-snippet-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.dsh-powertoys-snippet-admin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(128, 128, 128, .07);
+}
+.dsh-powertoys-snippet-admin-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-powertoys-snippet-admin-meta b { font-size: 12px; }
+.dsh-powertoys-snippet-admin-meta small {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, rgba(160,164,174,.75));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------- v0.8.0: Unified Hub Button & Liquid Glass Palette ---------------- */
+.dsh-powertoys-hub-btn {
+  position: relative;
+}
+.dsh-powertoys-hub-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, .75);
+}
+.dsh-powertoys-hub-dot[data-kind="armed"] {
+  background: #f59e0b;
+  box-shadow: 0 0 7px rgba(245, 158, 11, .8);
+}
+.dsh-powertoys-hub-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 96px) 16px 24px;
+  background: rgba(12, 14, 20, .38);
+  backdrop-filter: blur(4px);
+}
+.dsh-powertoys-hub-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(74vh, 560px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay, rgba(24, 26, 34, .92)) 92%, transparent);
+  backdrop-filter: blur(26px) saturate(175%);
+  -webkit-backdrop-filter: blur(26px) saturate(175%);
+  color: var(--dsw-alias-label-primary, #f2f4f8);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-border-primary, rgba(255,255,255,.18)) 90%, transparent);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+.dsh-powertoys-hub-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.22));
+}
+.dsh-powertoys-hub-lead-ico {
+  color: var(--dsw-alias-brand-primary, #c86d44);
+  display: inline-flex;
+}
+.dsh-powertoys-hub-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 14px;
+  font-family: inherit;
+}
+.dsh-powertoys-hub-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dsh-powertoys-hub-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  text-align: left;
+  cursor: pointer;
+  transition: background .1s, border-color .1s;
+}
+.dsh-powertoys-hub-item[data-active="true"],
+.dsh-powertoys-hub-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4f8cff) 16%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #4f8cff) 34%, transparent);
+}
+.dsh-powertoys-hub-item[data-danger="true"] {
+  background: rgba(235, 82, 66, .18);
+  border-color: rgba(235, 82, 66, .48);
+}
+.dsh-powertoys-hub-item:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+}
+.dsh-powertoys-hub-item-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(128, 128, 128, .14);
+}
+.dsh-powertoys-hub-item-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-powertoys-hub-item-copy b {
+  font-size: 13px;
+  font-weight: 650;
+}
+.dsh-powertoys-hub-item-copy small {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, rgba(168,172,182,.76));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-powertoys-hub-item-group,
+.dsh-powertoys-hub-item-badge {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, .15);
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dsh-powertoys-hub-item-badge {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4f8cff) 20%, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  font-weight: 600;
+}
+.dsh-powertoys-hub-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.2));
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, rgba(168,172,182,.75));
+}
+.dsh-powertoys-hub-status[data-tone="ok"] { color: #22c55e; }
+.dsh-powertoys-hub-status[data-tone="warn"] { color: #f59e0b; }
+.dsh-powertoys-hub-kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, .16);
+}
+
+/* ---------------- v0.8.0: Settings Paper-Box Pack & Burst Stage ---------------- */
+.dsh-powertoys-layout-card {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.24));
+  background: color-mix(in srgb, var(--dsw-alias-bg-secondary, rgba(128,128,128,.08)) 65%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dsh-powertoys-layout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.dsh-powertoys-layout-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.dsh-powertoys-segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(128, 128, 128, .14);
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.2));
+}
+.dsh-powertoys-segmented button {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background .16s, color .16s, box-shadow .16s;
+}
+.dsh-powertoys-segmented button[data-active="true"] {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #4f8cff));
+  color: var(--dsw-alias-label-primary-foreground, #ffffff);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+}
+
+/* Kraft paper box styling (used by full-screen LayoutFlightOverlay) */
+.dsh-pt-box-body {
+  fill: #d8a66e;
+  stroke: #8c5c2d;
+  stroke-width: 1.6;
+}
+.dsh-pt-box-tape { fill: #f1d4a7; opacity: .9; }
+.dsh-pt-box-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  fill: #69411b;
+}
+.dsh-pt-flap {
+  fill: #e4ba88;
+  stroke: #8c5c2d;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.dsh-powertoys-layout-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, rgba(168,172,182,.75));
+}
+
+/* ---------------- v0.8.0: Full-Screen Real-Coordinate FLIP Flight Overlay ---------------- */
+.dsh-powertoys-flight-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10060;
+  pointer-events: none;
+  overflow: hidden;
+}
+.dsh-powertoys-flight-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.dsh-powertoys-fly-chip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  background: var(--pt-color, #4f8cff);
+  border: 1.5px solid rgba(255, 255, 255, .65);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .28), 0 0 14px color-mix(in srgb, var(--pt-color, #4f8cff) 55%, transparent);
+  will-change: transform, opacity;
+}
+.dsh-pt-fly-pill-txt {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------------- v0.8.0: Settings Plugin Self-Updater Card ---------------- */
+.dsh-powertoys-updater {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.24));
+  background: color-mix(in srgb, var(--dsw-alias-bg-secondary, rgba(128,128,128,.08)) 65%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dsh-powertoys-updater-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.dsh-powertoys-updater-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dsh-powertoys-updater-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dsh-powertoys-updater-title-row b {
+  font-size: 13px;
+  font-weight: 700;
+}
+.dsh-powertoys-updater-ver,
+.dsh-powertoys-updater-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, .18);
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dsh-powertoys-updater-meta small {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, rgba(168,172,182,.78));
+}
+.dsh-powertoys-updater-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.dsh-powertoys-updater-btn {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.28));
+  background: rgba(128, 128, 128, .12);
+  color: var(--dsw-alias-label-primary, inherit);
+  cursor: pointer;
+  transition: filter .14s, background .14s;
+}
+.dsh-powertoys-updater-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.dsh-powertoys-updater-btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+.dsh-powertoys-updater-btn.is-primary {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #4f8cff));
+  color: var(--dsw-alias-label-primary-foreground, #ffffff);
+  border-color: transparent;
+}
+.dsh-powertoys-updater-status {
+  font-size: 11.5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .10);
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dsh-powertoys-updater-status[data-tone="ok"] {
+  background: rgba(34, 197, 94, .12);
+  color: #22c55e;
+}
+.dsh-powertoys-updater-status[data-tone="warn"] {
+  background: rgba(245, 158, 11, .13);
+  color: #f59e0b;
+}
 `
 
 export function ensureStyle() {

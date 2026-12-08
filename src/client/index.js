@@ -5,17 +5,23 @@
 import {
   ALERT_ID,
   BADGE_ID,
+  COMPOSER_HUB_ID,
+  COMPOSER_SNIPPETS_ID,
   COMPOSER_TURNEND_ID,
   EXPLORER_ID,
   EXPORT_MD_ID,
   FIND_BAR_ID,
   FIND_ID,
+  FLIGHT_OVERLAY_ID,
+  HEADER_BRIDGE_ID,
+  HUB_OVERLAY_ID,
   RELOAD_ID,
   TURNEND_ID,
   WATCHDOG_ID,
 } from './constants.js'
 import { ensureStyle } from './styles.js'
-import { isFeatureEnabled } from './stores/config.js'
+import { isFeatureEnabled, layoutPrefsStore } from './stores/config.js'
+import { openCommandHub } from './stores/hub-bridge.js'
 import { ExplorerButton } from './modules/explorer.js'
 import { ReloadButton } from './modules/reload.js'
 import { FindBar, FindButton, openFindBar, scope_onKeydown } from './modules/find.js'
@@ -24,6 +30,9 @@ import { PowerToysBadge } from './modules/duration.js'
 import { AlertRuntime } from './modules/alert.js'
 import { TurnEndComposerControls, TurnEndRuntime } from './modules/turn-end.js'
 import { WatchdogOverlay } from './modules/watchdog.js'
+import { SnippetsComposerButton } from './modules/snippets.js'
+import { CommandHubModal, HubComposerButton, SessionHeaderBridge, scope_onHubKeydown } from './modules/hub.js'
+import { LayoutFlightOverlay } from './modules/layout-flight.js'
 import { PowerToysSettings } from './settings.js'
 
 /**
@@ -34,6 +43,10 @@ export function apply(ctx) {
   ctx.slots.inject('conversation.session.header.utilities', function* () {
     // A fresh id per entry adds a cell beside the shipped utilities rather
     // than replacing one. Ascending order puts explorer left of the badge.
+    yield ctx.slots.register(
+      { name: 'conversation.session.header.utilities', id: HEADER_BRIDGE_ID, order: 45 },
+      SessionHeaderBridge,
+    )
     yield ctx.slots.register(
       { name: 'conversation.session.header.utilities', id: EXPLORER_ID, order: 50 },
       ExplorerButton,
@@ -89,12 +102,34 @@ export function apply(ctx) {
       { name: 'shell.overlay', id: WATCHDOG_ID },
       WatchdogBound,
     )
+    // Unified Command Hub palette (always reachable via shortcut or Hub button).
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: HUB_OVERLAY_ID },
+      CommandHubModal,
+    )
+    // Full-screen FLIP paper-box Pack / Burst flight overlay across real UI slots.
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: FLIGHT_OVERLAY_ID },
+      LayoutFlightOverlay,
+    )
   })
 
-  ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
-    { name: 'conversation.input.right', id: COMPOSER_TURNEND_ID, order: 50 },
-    TurnEndComposerControls,
-  ))
+  // One activation yielding all composer-bar cells (order keeps TurnEnd, Snippets,
+  // and the Hub Box button neatly aligned; in Hub Mode only HubComposerButton renders).
+  ctx.slots.inject('conversation.input.right', function* () {
+    yield ctx.slots.register(
+      { name: 'conversation.input.right', id: COMPOSER_TURNEND_ID, order: 50 },
+      TurnEndComposerControls,
+    )
+    yield ctx.slots.register(
+      { name: 'conversation.input.right', id: COMPOSER_SNIPPETS_ID, order: 55 },
+      SnippetsComposerButton,
+    )
+    yield ctx.slots.register(
+      { name: 'conversation.input.right', id: COMPOSER_HUB_ID, order: 60 },
+      HubComposerButton,
+    )
+  })
 
   ctx.slots.inject('settings.section', () => ctx.slots.register(
     { name: 'settings.section', id: 'powertoys', order: 88, label: () => 'DSH PowerToys' },
@@ -141,12 +176,31 @@ export function apply(ctx) {
     } catch (error) {
       console.warn('[powertoys] find shortcut refused; the header button and Ctrl+Shift+F still work:', error)
     }
+
+    try {
+      scope.effect(() => scope.shortcuts.register({
+        id: 'powertoys.hub',
+        label: () => '打开 PowerToys 命令总控台',
+        aliases: ['powertoys hub', 'command palette', 'powertoys palette'],
+        defaults: {
+          'desktop:windows': { code: 'KeyP', modifiers: ['primary', 'alt', 'shift'] },
+          'desktop:macos': { code: 'KeyP', modifiers: ['primary', 'alt', 'shift'] },
+          'desktop:linux': { code: 'KeyP', modifiers: ['primary', 'alt', 'shift'] },
+          'web:windows': { code: 'KeyP', modifiers: ['primary', 'alt', 'shift'] },
+          'web:macos': { code: 'KeyP', modifiers: ['primary', 'alt', 'shift'] },
+        },
+        regions: ['page', 'editable'],
+        modals: [],
+        resolve: () => ((isFeatureEnabled('commandPalette') || layoutPrefsStore.getSnapshot().value.hubMode === true)
+          ? { status: 'handled', run() { openCommandHub({ source: 'shortcut' }) } }
+          : { status: 'unhandled' }),
+      }), 'powertoys: hub shortcut')
+    } catch (error) {
+      console.warn('[powertoys] hub shortcut refused; fallback keybinding still works:', error)
+    }
   })
 
-  // Belt and braces: a document-level listener for Ctrl/Cmd+Shift+F. It
-  // needs no registration, so the feature survives a refused shortcut, a
-  // web:linux profile, or a future collision with another plugin. Capture
-  // phase so it runs before the shell's own handlers, and stopPropagation
-  // so the same gesture cannot also reach the command registry.
+  // Belt and braces: document-level listeners for Find and Command Hub.
   scope_onKeydown(ctx)
+  scope_onHubKeydown(ctx)
 }

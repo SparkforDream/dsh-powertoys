@@ -3,8 +3,10 @@
  * Module ①: Workspace folder opener button (`explorer`).
  */
 import { React, useCallback, useState } from '../react.js'
+import { hostRouteUrl } from '../constants.js'
 import { FolderIcon } from '../icons.js'
-import { useFeatureEnabled } from '../stores/config.js'
+import { useFeatureEnabled, useHubMode } from '../stores/config.js'
+import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 /* ---------------- ① workspace explorer ---------------- */
 
@@ -22,10 +24,10 @@ import { useFeatureEnabled } from '../stores/config.js'
  * @param root0.sessionId - the Session this header belongs to.
  */
 let fileManagerAppPromise = null
-function resolveFileManagerApp() {
+export function resolveFileManagerApp() {
   if (fileManagerAppPromise === null) {
     const preferred = ['explorer', 'finder', 'files']
-    fileManagerAppPromise = fetch('open-in-app/apps')
+    fileManagerAppPromise = fetch(hostRouteUrl('open-in-app/apps'))
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         const apps = Array.isArray(data?.apps) ? data.apps : []
@@ -38,6 +40,8 @@ function resolveFileManagerApp() {
 
 export function ExplorerButton({ useSessions, sessionId }) {
   const enabled = useFeatureEnabled('explorer')
+  const hubMode = useHubMode()
+  const concealed = useSlotConcealed('explorer')
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   const [state, setState] = useState('idle')
   const title = cwd === undefined
@@ -49,7 +53,7 @@ export function ExplorerButton({ useSessions, sessionId }) {
     setState('busy')
     // Relative route: the browser half must stay same-origin so the Host's
     // trust fence accepts the request.
-    resolveFileManagerApp().then(app => fetch('open-in-app/open', {
+    resolveFileManagerApp().then(app => fetch(hostRouteUrl('open-in-app/open'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ app, path: cwd }),
@@ -62,11 +66,13 @@ export function ExplorerButton({ useSessions, sessionId }) {
     })
   }, [cwd, state])
 
-  if (!enabled) return null
+  if (!enabled || hubMode) return null
 
   return React.createElement('button', {
     type: 'button',
     className: 'dsh-powertoys-icon',
+    'data-pt-flight-id': 'explorer',
+    style: concealed ? { visibility: 'hidden' } : undefined,
     title,
     'aria-label': title,
     'data-busy': state === 'busy' ? 'true' : 'false',

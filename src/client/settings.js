@@ -3,7 +3,7 @@
  * Settings → DSH PowerToys modular control panel.
  */
 import { React, useEffect, useRef, useState } from './react.js'
-import { MODULES } from './constants.js'
+import { MODULES, hostRouteUrl } from './constants.js'
 import { BilibiliIcon, GitHubIcon } from './icons.js'
 import { clipDel, clipGet, clipPut, playAlert } from './audio.js'
 import {
@@ -14,15 +14,18 @@ import {
   findPrefsStore,
   notifyStore,
   resetAllConfig,
+  snippetsStore,
   useExportPrefs,
   useFeatures,
   useFindPrefs,
   useNotifyConfig,
+  useSnippets,
   useWatchdogPrefs,
   watchdogPrefsStore,
 } from './stores/config.js'
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from './stores/turn-end.js'
 import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-end.js'
+import { LayoutModeStage } from './components/layout-stage.js'
 
 /**
  * Settings → DSH PowerToys.
@@ -38,6 +41,7 @@ export function PowerToysSettings() {
   const findPrefs = useFindPrefs()
   const exportPrefs = useExportPrefs()
   const watchdogPrefs = useWatchdogPrefs()
+  const snippets = useSnippets()
   const turnEndState = useTurnEnd()
   const turnEnd = turnEndState.value
   const notice = turnEndState.notice
@@ -45,6 +49,12 @@ export function PowerToysSettings() {
   const [clipName, setClipName] = useState('')
   const [clipWarning, setClipWarning] = useState('')
   const [wdSnapshot, setWdSnapshot] = useState(null)
+  const [newSnipTitle, setNewSnipTitle] = useState('')
+  const [newSnipGroup, setNewSnipGroup] = useState('常用')
+  const [newSnipContent, setNewSnipContent] = useState('')
+  const [updateInfo, setUpdateInfo] = useState(null)
+  const [updateBusy, setUpdateBusy] = useState('')
+  const [updateMsg, setUpdateMsg] = useState({ tone: '', text: '' })
   const inputRef = useRef(null)
 
   // The clip itself lives in IndexedDB (a data URL is far past the
@@ -65,11 +75,90 @@ export function PowerToysSettings() {
     }
   }, [])
 
+  // Fetch local plugin version & install context once for the self-updater card.
+  useEffect(() => {
+    let alive = true
+    fetch(hostRouteUrl('powertoys/update'))
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (alive && data && data.ok) setUpdateInfo(data)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  const onCheckPluginUpdate = async () => {
+    if (updateBusy) return
+    setUpdateBusy('check')
+    setUpdateMsg({ tone: '', text: '正在检查最新版本…' })
+    try {
+      const res = await fetch(hostRouteUrl('powertoys/update?check=1'))
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) {
+        setUpdateMsg({
+          tone: 'warn',
+          text: data?.message || (res.status === 404 ? '重启 DSH 后即可使用内置检查更新' : `检查更新失败（HTTP ${res.status}）`),
+        })
+        if (data) setUpdateInfo(prev => ({ ...(prev || {}), ...data }))
+        return
+      }
+      setUpdateInfo(data)
+      if (data.updateAvailable) {
+        setUpdateMsg({
+          tone: 'ok',
+          text: `发现新版本 v${data.latestVersion}（来源：${data.registry || 'npm'}）`,
+        })
+      } else {
+        setUpdateMsg({ tone: 'ok', text: `已是最新版本（v${data.currentVersion}）` })
+      }
+    } catch (error) {
+      setUpdateMsg({ tone: 'warn', text: `检查更新失败：${String(error?.message ?? error)}` })
+    } finally {
+      setUpdateBusy('')
+    }
+  }
+
+  const onInstallPluginUpdate = async () => {
+    if (updateBusy) return
+    setUpdateBusy('install')
+    setUpdateMsg({ tone: '', text: '正在单独下载并更新 dsh-powertoys…' })
+    try {
+      const payload = updateInfo?.updateAvailable && updateInfo?.latestVersion
+        ? { version: updateInfo.latestVersion, registryUrl: updateInfo.registryUrl }
+        : {}
+      const res = await fetch(hostRouteUrl('powertoys/update'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) {
+        setUpdateMsg({
+          tone: 'warn',
+          text: data?.message || (res.status === 404 ? '重启 DSH 后即可使用内置一键更新' : `更新失败（HTTP ${res.status}）`),
+        })
+        if (data) setUpdateInfo(prev => ({ ...(prev || {}), ...data }))
+        return
+      }
+      setUpdateInfo(prev => ({
+        ...(prev || {}),
+        ...data,
+        currentVersion: data.installedVersion || prev?.currentVersion,
+        updateAvailable: false,
+      }))
+      setUpdateMsg({ tone: 'ok', text: data.message || `已更新至 v${data.installedVersion}，重启 DSH 后生效` })
+    } catch (error) {
+      setUpdateMsg({ tone: 'warn', text: `更新失败：${String(error?.message ?? error)}` })
+    } finally {
+      setUpdateBusy('')
+    }
+  }
+
   // Fetch read-only Watchdog runtime overview when Settings opens (best-effort)
   useEffect(() => {
     if (features.watchdog === false || typeof fetch !== 'function') return undefined
     let alive = true
-    fetch('powertoys/watchdog/state')
+    fetch(hostRouteUrl('powertoys/watchdog/state'))
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (alive && data && data.ok === true) setWdSnapshot(data)
@@ -656,6 +745,71 @@ export function PowerToysSettings() {
     )
   }
 
+  const renderSnippetsSubSettings = () => {
+    const disabled = features.snippets === false
+    return React.createElement('div', {
+      className: 'dsh-powertoys-subsettings',
+      'data-disabled': disabled ? 'true' : 'false',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-snippet-admin-add' },
+        React.createElement('input', {
+          type: 'text',
+          placeholder: '提示词标题（如：安全审计）',
+          value: newSnipTitle,
+          disabled,
+          onChange: event => setNewSnipTitle(event.target.value),
+        }),
+        React.createElement('input', {
+          type: 'text',
+          className: 'is-group',
+          placeholder: '分组',
+          value: newSnipGroup,
+          disabled,
+          onChange: event => setNewSnipGroup(event.target.value),
+        }),
+        React.createElement('button', {
+          type: 'button',
+          disabled,
+          onClick: () => {
+            const added = snippetsStore.add({
+              title: newSnipTitle,
+              group: newSnipGroup || '常用',
+              content: newSnipContent,
+            })
+            if (added !== null) {
+              setNewSnipTitle('')
+              setNewSnipContent('')
+            }
+          },
+        }, '添加'),
+      ),
+      React.createElement('textarea', {
+        className: 'dsh-powertoys-snippet-admin-body',
+        rows: 2,
+        placeholder: '提示词正文（可用 {{cursor}} 指定插入后的光标位置）',
+        value: newSnipContent,
+        disabled,
+        onChange: event => setNewSnipContent(event.target.value),
+      }),
+      React.createElement('div', { className: 'dsh-powertoys-snippet-admin-list' },
+        ...snippets.map(item => React.createElement('div', {
+          key: item.id,
+          className: 'dsh-powertoys-snippet-admin-row',
+        },
+          React.createElement('div', { className: 'dsh-powertoys-snippet-admin-meta' },
+            React.createElement('b', null, `[${item.group}] ${item.title}`),
+            React.createElement('small', null, item.content.replace('{{cursor}}', '').slice(0, 84)),
+          ),
+          React.createElement('button', {
+            type: 'button',
+            disabled,
+            onClick: () => snippetsStore.remove(item.id),
+          }, '删除'),
+        )),
+      ),
+    )
+  }
+
   return React.createElement('div', { className: 'dsh-powertoys-settings' },
     React.createElement('div', { className: 'dsh-powertoys-settings-head' },
       React.createElement('div', { className: 'dsh-powertoys-settings-title' }, 'DSH PowerToys'),
@@ -664,6 +818,8 @@ export function PowerToysSettings() {
     ),
     React.createElement('div', { className: 'dsh-powertoys-settings-lead' },
       '按需开启或关闭每个小工具模块，所有切换即时生效，无需刷新页面。'),
+
+    React.createElement(LayoutModeStage),
 
     React.createElement('div', { className: 'dsh-powertoys-modules' },
       MODULES.map(mod => {
@@ -701,6 +857,7 @@ export function PowerToysSettings() {
           mod.id === 'alert' ? renderAlertSubSettings() : null,
           mod.id === 'turnEnd' ? renderTurnEndSubSettings() : null,
           mod.id === 'watchdog' ? renderWatchdogSubSettings() : null,
+          mod.id === 'snippets' ? renderSnippetsSubSettings() : null,
         )
       }),
     ),
@@ -711,6 +868,57 @@ export function PowerToysSettings() {
         type: 'button',
         onClick: resetAllConfig,
       }, '恢复默认'),
+    ),
+
+    // Anchor: plugin self-updater ALWAYS sits below all feature modules and
+    // directly above the two author link badges. Future features go above this card.
+    React.createElement('section', {
+      className: 'dsh-powertoys-updater',
+      'data-powertoys-updater': 'true',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-updater-head' },
+        React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
+          React.createElement('div', { className: 'dsh-powertoys-updater-title-row' },
+            React.createElement('b', null, '插件更新'),
+            updateInfo?.currentVersion
+              ? React.createElement('span', { className: 'dsh-powertoys-updater-ver' }, `v${updateInfo.currentVersion}`)
+              : null,
+            updateInfo?.isDevLink
+              ? React.createElement('span', { className: 'dsh-powertoys-updater-tag' }, '本地开发链接')
+              : null,
+          ),
+          React.createElement('small', null, '单独检查并下载更新 dsh-powertoys，不影响其他已装插件'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-updater-btn',
+            'data-updater-action': 'check',
+            disabled: updateBusy !== '',
+            onClick: () => { void onCheckPluginUpdate() },
+          }, updateBusy === 'check' ? '检查中…' : '检查更新'),
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-updater-btn is-primary',
+            'data-updater-action': 'install',
+            disabled: updateBusy !== '' || updateInfo?.isDevLink === true,
+            title: updateInfo?.isDevLink
+              ? '当前为本地开发链接目录，已禁止原地覆盖更新'
+              : '单独下载并安装最新版本的 dsh-powertoys',
+            onClick: () => { void onInstallPluginUpdate() },
+          }, updateBusy === 'install'
+            ? '更新中…'
+            : (updateInfo?.updateAvailable && updateInfo?.latestVersion
+                ? `更新到 v${updateInfo.latestVersion}`
+                : '下载更新')),
+        ),
+      ),
+      updateMsg.text
+        ? React.createElement('div', {
+            className: 'dsh-powertoys-updater-status',
+            'data-tone': updateMsg.tone || '',
+          }, updateMsg.text)
+        : null,
     ),
 
     React.createElement('div', {

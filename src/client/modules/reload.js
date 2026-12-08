@@ -8,8 +8,10 @@
  *   3. 关闭 DSH — graceful host/app exit, requires 2-step confirm
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { hostRouteUrl } from '../constants.js'
 import { PowerIcon, ReloadIcon, RestartIcon } from '../icons.js'
-import { useFeatureEnabled } from '../stores/config.js'
+import { useFeatureEnabled, useHubMode } from '../stores/config.js'
+import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 const DEFAULT_LIFECYCLE = {
   mode: 'web',
@@ -29,9 +31,9 @@ const STALE_LIFECYCLE = {
   },
 }
 
-async function fetchLifecycleInfo() {
+export async function fetchLifecycleInfo() {
   try {
-    const res = await fetch('powertoys/lifecycle')
+    const res = await fetch(hostRouteUrl('powertoys/lifecycle'))
     if (res.status === 404) return STALE_LIFECYCLE
     if (!res.ok) return null
     const body = await res.json().catch(() => null)
@@ -53,12 +55,19 @@ async function fetchLifecycleInfo() {
 
 export function ReloadButton() {
   const enabled = useFeatureEnabled('reload')
+  const hubMode = useHubMode()
+  const concealed = useSlotConcealed('reload')
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState('')
   const [confirming, setConfirming] = useState('')
   const [status, setStatus] = useState({ tone: '', text: '' })
   const [lifecycle, setLifecycle] = useState(DEFAULT_LIFECYCLE)
   const wrapRef = useRef(null)
+  const recoveryTimerRef = useRef(null)
+
+  useEffect(() => () => {
+    if (recoveryTimerRef.current !== null) clearTimeout(recoveryTimerRef.current)
+  }, [])
 
   const closeMenu = useCallback(() => {
     setOpen(false)
@@ -121,7 +130,7 @@ export function ReloadButton() {
     setConfirming('')
     setStatus({ tone: '', text: action === 'restart' ? '正在重启 DSH…' : '正在关闭 DSH…' })
     try {
-      const res = await fetch('powertoys/lifecycle', {
+      const res = await fetch(hostRouteUrl('powertoys/lifecycle'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action }),
@@ -149,13 +158,25 @@ export function ReloadButton() {
           ? '已发出重启指令，窗口即将重新打开…'
           : '已发出关闭指令，服务即将退出…',
       })
+      // Never leave buttons permanently greyed out if the OS/app failed to close.
+      if (recoveryTimerRef.current !== null) clearTimeout(recoveryTimerRef.current)
+      recoveryTimerRef.current = setTimeout(() => {
+        recoveryTimerRef.current = null
+        setBusy('')
+        setStatus({
+          tone: 'warn',
+          text: action === 'restart'
+            ? '未检测到窗口自动重启，可重试或从托盘手动重启'
+            : '未检测到窗口自动关闭，可重试或从托盘退出',
+        })
+      }, 10000)
     } catch (error) {
       setBusy('')
       setStatus({ tone: 'warn', text: `操作失败：${String(error?.message ?? error)}` })
     }
   }, [busy, confirming, lifecycle])
 
-  if (!enabled) return null
+  if (!enabled || hubMode) return null
 
   const restartSupported = lifecycle.capabilities.restart.supported === true
   const quitSupported = lifecycle.capabilities.quit.supported === true
@@ -170,6 +191,8 @@ export function ReloadButton() {
   return React.createElement('div', {
     ref: wrapRef,
     className: 'dsh-powertoys-menu-wrap',
+    'data-pt-flight-id': 'reload',
+    style: concealed ? { visibility: 'hidden' } : undefined,
   },
     React.createElement('button', {
       type: 'button',
@@ -202,7 +225,6 @@ export function ReloadButton() {
           role: 'menuitem',
           className: 'dsh-powertoys-menu-item',
           'data-role': 'reload-action-refresh',
-          disabled: busy !== '',
           onClick: onReloadPage,
         },
           React.createElement('span', { className: 'dsh-powertoys-menu-ico' }, React.createElement(ReloadIcon)),
@@ -253,7 +275,7 @@ export function ReloadButton() {
                 ? quitReason
                 : confirming === 'quit'
                   ? '再次点击立即退出，请确认没有运行中长任务'
-                  : lifecycle.mode === 'desktop' ? '温和退出桌面端主进程' : '优雅停止当前 DSH Web 服务'),
+                  : lifecycle.mode === 'desktop' ? '优雅关闭桌面端主进程' : '优雅停止当前 DSH Web 服务'),
           ),
         ),
 

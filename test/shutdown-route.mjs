@@ -373,9 +373,10 @@ console.log('\nlifecycle route:')
   await new Promise(resolve => setTimeout(resolve, 25))
   check('web quit triggers graceful exit(0)', exitCode, 0)
 
-  // Desktop mode handler checks: kill switch + real detached PowerShell spawn with env vars.
+  // Desktop mode handler checks: kill switch + GUI-subsystem wscript WMI helper.
   let desktopRoute = null
   const deskEnv = { DSH_POWERTOYS_NO_LIFECYCLE: '1' }
+  const writtenScripts = []
   registerLifecycleRoute({
     inject(services, fn) {
       fn({
@@ -390,6 +391,7 @@ console.log('\nlifecycle route:')
     ppid: 12652,
     env: deskEnv,
     spawn: fakeSpawn,
+    writeFileSync: (filePath, content) => { writtenScripts.push({ filePath, content }) },
   })
   const callDesk = async req => {
     const res = makeRes()
@@ -404,11 +406,14 @@ console.log('\nlifecycle route:')
   check('kill switch spawns nothing', spawnCalls.length, 0)
 
   delete deskEnv.DSH_POWERTOYS_NO_LIFECYCLE
+  writtenScripts.length = 0
   const deskRestart = await callDesk(makeReq({
     method: 'POST', contentType: 'application/json', body: JSON.stringify({ action: 'restart' }),
   }))
   check('desktop restart returns 200', deskRestart.status, 200)
-  check('desktop restart spawns detached powershell helper once', spawnCalls.length, 1)
+  check('desktop restart spawns windowless wscript helper once', spawnCalls.length, 1)
+  check('desktop restart uses GUI-subsystem wscript.exe (never powershell)', /wscript\.exe$/i.test(String(spawnCalls[0]?.command ?? '')), true)
+  check('desktop restart writes worker + bootstrap scripts', writtenScripts.length, 2)
   check('desktop restart passes target PID via env', spawnCalls[0]?.opts?.env?.DSH_POWERTOYS_TARGET_PID, '12652')
   check('desktop restart passes exe path via env (no shell interpolation)',
     spawnCalls[0]?.opts?.env?.DSH_POWERTOYS_RESTART_EXE, 'D:\\deepseek harness\\DeepSeek Harness.exe')

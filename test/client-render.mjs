@@ -56,6 +56,21 @@ function createMiniReact() {
     return true
   }
 
+  function recordHook(slot, kind) {
+    const index = slot.cursor++
+    if (slot.hookKinds !== null) {
+      if (index >= slot.hookKinds.length) {
+        throw new Error(`React Rules of Hooks violation (#310): rendered more hooks than during the previous render (extra ${kind} at #${index})`)
+      }
+      if (slot.hookKinds[index] !== kind) {
+        throw new Error(`React Rules of Hooks violation: hook order changed at #${index} (${slot.hookKinds[index]} -> ${kind})`)
+      }
+    } else {
+      slot.pendingHookKinds.push(kind)
+    }
+    return index
+  }
+
   const React = {
     Fragment: 'Fragment',
     createElement(type, props, ...children) {
@@ -63,7 +78,7 @@ function createMiniReact() {
     },
     useState(initial) {
       const slot = current
-      const index = slot.cursor++
+      const index = recordHook(slot, 'useState')
       if (!(index in slot.state)) {
         slot.state[index] = typeof initial === 'function' ? initial() : initial
       }
@@ -77,13 +92,13 @@ function createMiniReact() {
     },
     useRef(initial) {
       const slot = current
-      const index = slot.cursor++
+      const index = recordHook(slot, 'useRef')
       if (!(index in slot.refs)) slot.refs[index] = { current: initial }
       return slot.refs[index]
     },
     useMemo(factory, deps) {
       const slot = current
-      const index = slot.cursor++
+      const index = recordHook(slot, 'useMemo')
       const previous = slot.memo[index]
       if (previous !== undefined && sameDeps(previous.deps, deps)) return previous.value
       const value = factory()
@@ -92,7 +107,7 @@ function createMiniReact() {
     },
     useCallback(fn, deps) {
       const slot = current
-      const index = slot.cursor++
+      const index = recordHook(slot, 'useCallback')
       const previous = slot.memo[index]
       if (previous !== undefined && sameDeps(previous.deps, deps)) return previous.value
       slot.memo[index] = { value: fn, deps }
@@ -100,7 +115,7 @@ function createMiniReact() {
     },
     useEffect(fn, deps) {
       const slot = current
-      const index = slot.cursor++
+      const index = recordHook(slot, 'useEffect')
       const previous = slot.effectDeps[index]
       slot.effects[index] = { fn, run: previous === undefined || !sameDeps(previous, deps) }
       slot.effectDeps[index] = deps
@@ -117,13 +132,21 @@ function createMiniReact() {
       effects: {},
       effectDeps: {},
       cursor: 0,
+      hookKinds: null,
+      pendingHookKinds: [],
       cleanups: {},
       render() {
         instance.cursor = 0
+        if (instance.hookKinds === null) instance.pendingHookKinds = []
         const previous = current
         current = instance
         try {
           tree = component(props)
+          if (instance.hookKinds === null) {
+            instance.hookKinds = instance.pendingHookKinds
+          } else if (instance.cursor !== instance.hookKinds.length) {
+            throw new Error(`React Rules of Hooks violation (#310): rendered fewer hooks than expected (${instance.cursor} vs ${instance.hookKinds.length})`)
+          }
         } finally {
           current = previous
         }
@@ -688,13 +711,13 @@ const tree = settings.tree
 
 const inputs = find(tree, n => n.type === 'input').map(n => n.props)
 const moduleCheckboxes = inputs.filter(p => p.type === 'checkbox' && p['data-module'] !== undefined)
-const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog']
-check('has one toggle per module', moduleCheckboxes.length, 8)
+const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette']
+check('has one toggle per module', moduleCheckboxes.length, 10)
 check('covers every module id', moduleCheckboxes.map(p => p['data-module']), moduleIds)
 check('all module toggles default to on', moduleCheckboxes.every(p => p.checked === true), true)
 
 const cards = find(tree, n => n.props?.className === 'dsh-powertoys-module')
-check('renders one card per module', cards.length, 8)
+check('renders one card per module', cards.length, 10)
 check('every module card has a title and description', cards.every(card =>
   find(card, n => n.type === 'b').length >= 1 && find(card, n => n.type === 'small').length >= 1,
 ), true)
@@ -1848,6 +1871,102 @@ console.log('\nwatchdog overlay & SSE:')
 
   wdOverlay.unmount()
   wdSettings.unmount()
+}
+
+/* ------------------------------------------------------------------ */
+/* 13. v0.8.0 Hub Mode, Paper-Box Animation Stage, Snippets & Hub UI  */
+/* ------------------------------------------------------------------ */
+console.log('\nv0.8.0 Hub Mode, paper-box animation & snippets:')
+{
+  const v8Host = loadPlugin()
+
+  const v8Sessions = selector => selector({ byId: { 's-v8': { cwd: 'D:\\demo-proj', title: 'v0.8.0 会话' } } })
+  const v8Chat = selector => selector({ legacy: { nodes: new Map() } })
+  const v8Proj = () => ({ aiWorkingMs: 42_000, llmMs: 30_000, toolMs: 12_000, approvalMs: 0, askMs: 0, openStep: null, tools: {} })
+
+  const settingsView = v8Host.mount(v8Host.byId['powertoys'].component, { close() {} })
+  const headerBridge = v8Host.mount(v8Host.byId['powertoys:header-bridge'].component, {
+    sessionId: 's-v8', useSessions: v8Sessions, useChat: v8Chat, useProjection: v8Proj,
+  })
+  const explorerView = v8Host.mount(v8Host.byId['powertoys:explorer'].component, { sessionId: 's-v8', useSessions: v8Sessions })
+  const findBtnView = v8Host.mount(v8Host.byId['powertoys:find'].component, {})
+  const reloadBtnView = v8Host.mount(v8Host.byId['powertoys:reload'].component, {})
+  const turnEndComposer = v8Host.mount(v8Host.byId['powertoys:composer-turnend'].component, {})
+  const snippetsComposer = v8Host.mount(v8Host.byId['powertoys:composer-snippets'].component, {})
+  const hubComposer = v8Host.mount(v8Host.byId['powertoys:composer-hub'].component, {})
+  const hubModal = v8Host.mount(v8Host.byId['powertoys:hub'].component, {})
+
+  await v8Host.flush()
+
+  // Settings embeds LayoutModeStage as an isolated child component (keeps animation rerenders local)
+  const stageNode = find(settingsView.tree, n => typeof n.type === 'function' && n.type.name === 'LayoutModeStage')[0]
+  check('settings embeds LayoutModeStage component', Boolean(stageNode), true)
+  const stageView = v8Host.mount(stageNode.type, stageNode.props)
+  await v8Host.flush()
+
+  // Default: Expanded mode (hubMode === false)
+  const stageEl0 = find(stageView.tree, n => n.props?.['data-powertoys-layout-stage'] === 'true')[0]
+  check('settings renders compact layout mode card', Boolean(stageEl0), true)
+  check('layout defaults to expanded mode (non-default hub)', stageEl0?.props?.['data-hub-mode'], 'false')
+  check('expanded mode shows header & composer buttons', Boolean(explorerView.tree && findBtnView.tree && reloadBtnView.tree && turnEndComposer.tree && snippetsComposer.tree), true)
+  check('expanded mode hides Hub composer button', hubComposer.tree, null)
+
+  // Disable one module (reload)
+  getModuleCheckbox(settingsView.tree, 'reload').props.onChange({ target: { checked: false } })
+  await v8Host.flush()
+
+  // Switch to Hub Mode -> pre-conceals Hub button synchronously (0-frame flash) until paper box lands, hides all expanded controls
+  const hubOptionBtn = find(stageView.tree, n => n.type === 'button' && n.props?.['data-layout-option'] === 'hub')[0]
+  hubOptionBtn.props.onClick()
+  await v8Host.flush()
+
+  check('Hub Mode persists to dsh-powertoys:layout', JSON.parse(v8Host.storage.get('dsh-powertoys:layout') || '{}').hubMode, true)
+  check('Hub Mode hides all header buttons', explorerView.tree === null && findBtnView.tree === null && reloadBtnView.tree === null, true)
+  check('Hub Mode hides expanded composer buttons (option B full pack)', turnEndComposer.tree === null && snippetsComposer.tree === null, true)
+  const hubWrap = find(hubComposer.tree, n => n.props?.['data-pt-flight-id'] === 'hub')[0]
+  check('Hub Mode mounts single Hub button in composer right slot', Boolean(hubWrap), true)
+  check('Hub button is synchronously pre-concealed on Frame 0 until flying box lands', hubWrap?.props?.style?.visibility, 'hidden')
+
+  // Click the composer Hub button -> opens Command Hub modal with bridged session context
+  find(hubComposer.tree, n => n.props?.['data-powertoys-hub-trigger'] === 'true')[0].props.onClick()
+  await v8Host.flush()
+  check('clicking composer Hub button opens Command Hub modal', find(hubModal.tree, n => n.props?.['data-powertoys-hub-modal'] === 'true').length, 1)
+  check('Command Hub hides disabled reload commands', find(hubModal.tree, n => n.props?.['data-hub-item'] === 'reload-page').length, 0)
+  check('Command Hub exposes enabled explorer, export, snippets & layout toggle', Boolean(
+    find(hubModal.tree, n => n.props?.['data-hub-item'] === 'explorer-open').length === 1
+    && find(hubModal.tree, n => n.props?.['data-hub-item'] === 'export-download').length === 1
+    && find(hubModal.tree, n => n.props?.['data-hub-item'] === 'layout-toggle').length === 1,
+  ), true)
+
+  // Cancel Hub Mode via Settings -> real destination buttons mount pre-concealed (visibility: hidden) so ZERO flash occurs before clones fly in!
+  const expandedOptionBtn = find(stageView.tree, n => n.type === 'button' && n.props?.['data-layout-option'] === 'expanded')[0]
+  expandedOptionBtn.props.onClick()
+  await v8Host.flush()
+  check('cancelling Hub Mode restores expanded header & composer controls', Boolean(explorerView.tree && findBtnView.tree && turnEndComposer.tree && snippetsComposer.tree && hubComposer.tree === null), true)
+  check('expanded Find button starts pre-concealed on Frame 0 (zero flash before arrival)', findBtnView.tree?.props?.style?.visibility, 'hidden')
+  check('expanded Explorer button starts pre-concealed on Frame 0 (zero flash before arrival)', explorerView.tree?.props?.style?.visibility, 'hidden')
+
+  // Verify self-updater card sits strictly below all feature modules / footer and directly above the two author badges
+  const rootKids = (settingsView.tree?.children || []).filter(Boolean)
+  const footerIdx = rootKids.findIndex(n => n?.props?.className === 'dsh-powertoys-settings-footer')
+  const updaterIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-updater'] === 'true')
+  const aboutIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-about'] === 'true')
+  check('settings renders self-updater card directly above author badges', footerIdx >= 0 && updaterIdx === footerIdx + 1 && aboutIdx === updaterIdx + 1, true)
+  check('self-updater exposes check & install buttons', Boolean(
+    find(settingsView.tree, n => n.props?.['data-updater-action'] === 'check').length === 1
+    && find(settingsView.tree, n => n.props?.['data-updater-action'] === 'install').length === 1,
+  ), true)
+
+  stageView.unmount()
+  headerBridge.unmount()
+  explorerView.unmount()
+  findBtnView.unmount()
+  reloadBtnView.unmount()
+  turnEndComposer.unmount()
+  snippetsComposer.unmount()
+  hubComposer.unmount()
+  hubModal.unmount()
+  settingsView.unmount()
 }
 
 console.log('')

@@ -41,6 +41,7 @@ export const MANIFEST = [
   'icons.js',
   'stores/turn-end.js',
   'stores/config.js',
+  'stores/hub-bridge.js',
   'audio.js',
   'modules/explorer.js',
   'modules/reload.js',
@@ -50,6 +51,10 @@ export const MANIFEST = [
   'modules/alert.js',
   'modules/turn-end.js',
   'modules/watchdog.js',
+  'modules/snippets.js',
+  'modules/hub.js',
+  'modules/layout-flight.js',
+  'components/layout-stage.js',
   'settings.js',
   'index.js',
 ]

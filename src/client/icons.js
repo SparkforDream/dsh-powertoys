@@ -140,3 +140,46 @@ export function WatchdogIcon() {
     React.createElement('path', { d: 'M5.2 8.4h1.4l1-2.2 1.2 3.8.9-1.6h1.2' }),
   )
 }
+
+/** Craft toolbox / paper-box glyph for the unified PowerToys Hub button. */
+export function HubBoxIcon() {
+  return React.createElement('svg', {
+    width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.38,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+  },
+    React.createElement('path', { d: 'M2.2 5.4 8 2.4l5.8 3-5.8 3-5.8-3Z' }),
+    React.createElement('path', { d: 'M2.2 5.4v5.4L8 13.8l5.8-3V5.4' }),
+    React.createElement('path', { d: 'M8 8.4v5.4' }),
+    React.createElement('path', { d: 'M5.1 3.9 10.9 6.9' }),
+  )
+}
+
+/** Bookmark / lightning-note glyph for the prompt snippets popover button. */
+export function SnippetIcon() {
+  return React.createElement('svg', {
+    width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.38,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+  },
+    React.createElement('rect', { x: 2.4, y: 2.2, width: 11.2, height: 11.6, rx: 2.2 }),
+    React.createElement('path', { d: 'M5.2 5.6h5.6' }),
+    React.createElement('path', { d: 'M5.2 8.2h4.2' }),
+    React.createElement('path', { d: 'M5.2 10.8h2.6' }),
+    React.createElement('path', { d: 'm10.8 9.4 1.6 1.6-1.6 1.6' }),
+  )
+}
+
+/** Star glyph for long-session outline bookmarks. */
+export function StarIcon({ filled = false } = {}) {
+  return React.createElement('svg', {
+    width: 13, height: 13, viewBox: '0 0 16 16',
+    fill: filled ? 'currentColor' : 'none',
+    stroke: 'currentColor', strokeWidth: 1.4,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+  },
+    React.createElement('path', {
+      d: 'm8 1.9 1.85 3.76 4.15.6-3 2.93.71 4.13L8 11.37l-3.71 1.95.71-4.13-3-2.93 4.15-.6L8 1.9Z',
+    }),
+  )
+}

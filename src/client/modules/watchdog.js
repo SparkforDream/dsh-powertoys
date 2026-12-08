@@ -9,6 +9,7 @@
  * button — jumping to the session lets the user decide with DSH's native Stop.
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { hostRouteUrl } from '../constants.js'
 import { WatchdogIcon } from '../icons.js'
 import { playAlert } from '../audio.js'
 import {
@@ -19,7 +20,7 @@ import {
 
 function syncWatchdogConfigToHost(enabled, prefs) {
   if (typeof fetch !== 'function') return Promise.resolve(false)
-  return fetch('powertoys/watchdog/config', {
+  return fetch(hostRouteUrl('powertoys/watchdog/config'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -40,7 +41,7 @@ function syncWatchdogConfigToHost(enabled, prefs) {
 
 function dismissWatchdogAlertOnHost(sessionId, alertId, scope = 'step') {
   if (typeof fetch !== 'function') return Promise.resolve(false)
-  return fetch('powertoys/watchdog/dismiss', {
+  return fetch(hostRouteUrl('powertoys/watchdog/dismiss'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId, alertId, scope }),
@@ -170,7 +171,7 @@ export function WatchdogOverlay({ openSession }) {
 
     const fetchStateOnce = () => {
       if (typeof fetch !== 'function') return Promise.resolve(false)
-      return fetch('powertoys/watchdog/state')
+      return fetch(hostRouteUrl('powertoys/watchdog/state'))
         .then(res => (res.ok ? res.json() : null))
         .then(data => {
           if (disposed || !data || data.ok !== true) return false
@@ -182,7 +183,7 @@ export function WatchdogOverlay({ openSession }) {
 
     if (typeof window.EventSource === 'function') {
       try {
-        source = new window.EventSource('powertoys/watchdog/stream')
+        source = new window.EventSource(hostRouteUrl('powertoys/watchdog/stream'))
         const onSnapshot = event => {
           if (disposed) return
           try {

@@ -17,6 +17,8 @@ const suites = [
   'test/export-md-route.mjs',
   'test/watchdog-detector.mjs',
   'test/watchdog-route.mjs',
+  'test/hub-and-snippets.mjs',
+  'test/update-route.mjs',
 ]
 
 for (const suite of suites) {

@@ -10,9 +10,11 @@
  * been restarted after plugin upgrade.
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
+import { hostRouteUrl } from '../constants.js'
 import { span } from '../format.js'
 import { DownloadIcon } from '../icons.js'
-import { exportPrefsStore, useExportPrefs, useFeatureEnabled } from '../stores/config.js'
+import { exportPrefsStore, useExportPrefs, useFeatureEnabled, useHubMode } from '../stores/config.js'
+import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 /* ---------------- ⑦ export markdown ---------------- */
 
@@ -22,7 +24,7 @@ function formatClientStamp(ms) {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
 }
 
-function buildClientExportFilename(title, now = Date.now()) {
+export function buildClientExportFilename(title, now = Date.now()) {
   const cleaned = String(title || 'dsh-session')
     .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -55,7 +57,7 @@ function extractClientContentText(content) {
  * Client-side fallback renderer used only when `/powertoys/export-md` returns
  * HTTP 404 (e.g. frontend reloaded before host restart).
  */
-function renderLoadedNodesFallback(nodesIterable, { title, prefs, stats }) {
+export function renderLoadedNodesFallback(nodesIterable, { title, prefs, stats }) {
   const list = nodesIterable ? Array.from(nodesIterable) : []
   const now = Date.now()
   const blocks = []
@@ -141,7 +143,7 @@ function renderLoadedNodesFallback(nodesIterable, { title, prefs, stats }) {
   }
 }
 
-function triggerMarkdownDownload(filename, markdown) {
+export function triggerMarkdownDownload(filename, markdown) {
   if (typeof Blob !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return false
   }
@@ -160,7 +162,7 @@ function triggerMarkdownDownload(filename, markdown) {
   return true
 }
 
-async function copyMarkdownText(markdown) {
+export async function copyMarkdownText(markdown) {
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     await navigator.clipboard.writeText(markdown)
     return true
@@ -184,6 +186,8 @@ async function copyMarkdownText(markdown) {
 
 export function ExportMdButton({ sessionId, useSessions, useChat, useProjection }) {
   const enabled = useFeatureEnabled('exportMd')
+  const hubMode = useHubMode()
+  const concealed = useSlotConcealed('exportMd')
   const prefs = useExportPrefs()
   const sessionTitle = typeof useSessions === 'function'
     ? useSessions(s => s?.byId?.[sessionId]?.title ?? '')
@@ -241,7 +245,7 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     if (sessionTitle) params.set('title', String(sessionTitle))
 
     try {
-      const res = await fetch(`powertoys/export-md?${params.toString()}`)
+      const res = await fetch(hostRouteUrl(`powertoys/export-md?${params.toString()}`))
       if (res.ok) {
         const body = await res.json().catch(() => null)
         if (body !== null && typeof body.markdown === 'string') {
@@ -306,7 +310,7 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     }
   }, [busy, resolveExportPayload])
 
-  if (!enabled) return null
+  if (!enabled || hubMode) return null
 
   const togglePref = key => {
     exportPrefsStore.set({ [key]: !prefs[key] })
@@ -316,6 +320,8 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
   return React.createElement('div', {
     ref: wrapRef,
     className: 'dsh-powertoys-menu-wrap',
+    'data-pt-flight-id': 'exportMd',
+    style: concealed ? { visibility: 'hidden' } : undefined,
   },
     React.createElement('button', {
       type: 'button',

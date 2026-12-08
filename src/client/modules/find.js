@@ -4,8 +4,9 @@
  */
 import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
 import { FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT } from '../constants.js'
-import { OutlineIcon, SearchIcon } from '../icons.js'
-import { isFeatureEnabled, useFeatureEnabled, useFindPrefs } from '../stores/config.js'
+import { OutlineIcon, SearchIcon, StarIcon } from '../icons.js'
+import { bookmarksStore, isFeatureEnabled, useBookmarks, useFeatureEnabled, useFindPrefs, useHubMode } from '../stores/config.js'
+import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 /* ---------------- in-conversation find ---------------- */
 
@@ -347,6 +348,7 @@ function jumpToOutlineItem(item) {
 export function FindBar() {
   const enabled = useFeatureEnabled('find')
   const findPrefs = useFindPrefs()
+  const bookmarks = useBookmarks()
   const outlineAllowed = enabled && findPrefs.outlineEnabled !== false
   const [open, setOpen] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
@@ -373,6 +375,10 @@ export function FindBar() {
       if (!isFeatureEnabled('find')) return
       const seed = typeof event.detail?.seed === 'string' ? event.detail.seed : ''
       setOpen(true)
+      if (event.detail?.openOutline === true && outlineAllowed) {
+        setOutlineOpen(true)
+        setRevision(value => value + 1)
+      }
       if (seed !== '') {
         setQuery(seed)
         setIndex(0)
@@ -382,7 +388,7 @@ export function FindBar() {
     }
     window.addEventListener(FIND_OPEN_EVENT, onOpen)
     return () => window.removeEventListener(FIND_OPEN_EVENT, onOpen)
-  }, [enabled])
+  }, [enabled, outlineAllowed])
 
   // Toggling the find module off closes the bar immediately and clears
   // any painted CSS Custom Highlights without requiring a reload.
@@ -533,6 +539,15 @@ export function FindBar() {
     }
   }, [enabled, open, navigation])
 
+  const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
+  const outlineWithKeys = useMemo(
+    () => outlineItems.map(item => ({
+      ...item,
+      bookmarkKey: item.flowKey || `${item.kind}:${String(item.label || '').slice(0, 64)}`,
+    })),
+    [outlineItems],
+  )
+
   if (!enabled || !open) return null
 
   const onKeyDown = event => {
@@ -558,11 +573,14 @@ export function FindBar() {
     }
   }
 
-  const questionCount = outlineItems.filter(item => item.kind === 'question').length
-  const errorCount = outlineItems.filter(item => item.kind === 'error').length
+  const questionCount = outlineWithKeys.filter(item => item.kind === 'question').length
+  const errorCount = outlineWithKeys.filter(item => item.kind === 'error').length
+  const bookmarkCount = outlineWithKeys.filter(item => bookmarkSet.has(item.bookmarkKey)).length
   const visibleOutline = outlineFilter === 'all'
-    ? outlineItems
-    : outlineItems.filter(item => item.kind === outlineFilter)
+    ? outlineWithKeys
+    : outlineFilter === 'bookmark'
+      ? outlineWithKeys.filter(item => bookmarkSet.has(item.bookmarkKey))
+      : outlineWithKeys.filter(item => item.kind === outlineFilter)
 
   return React.createElement('div', { className: 'dsh-powertoys-find-wrap' },
     React.createElement('div', {
@@ -676,28 +694,53 @@ export function FindBar() {
               'data-active': outlineFilter === 'error' ? 'true' : 'false',
               onClick: () => setOutlineFilter('error'),
             }, `报错 (${errorCount})`),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-outline-filter',
+              'data-powertoys-outline-filter': 'bookmark',
+              'data-kind': 'bookmark',
+              'data-active': outlineFilter === 'bookmark' ? 'true' : 'false',
+              onClick: () => setOutlineFilter('bookmark'),
+            }, `★ 书签 (${bookmarkCount})`),
           ),
           visibleOutline.length === 0
             ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' },
-                outlineFilter === 'error'
-                  ? '当前已加载消息中无报错节点'
-                  : '当前会话暂无可导航的提问或报错节点',
+                outlineFilter === 'bookmark'
+                  ? '暂无书签，点右侧星标即可收藏关键节点'
+                  : outlineFilter === 'error'
+                    ? '当前已加载消息中无报错节点'
+                    : '当前会话暂无可导航的提问或报错节点',
               )
             : React.createElement('div', { className: 'dsh-powertoys-outline-list' },
-                ...visibleOutline.map((item, idx) =>
-                  React.createElement('button', {
+                ...visibleOutline.map((item, idx) => {
+                  const starred = bookmarkSet.has(item.bookmarkKey)
+                  return React.createElement('div', {
                     key: `${item.kind}-${item.index}-${idx}`,
-                    type: 'button',
-                    className: 'dsh-powertoys-outline-item',
-                    'data-powertoys-outline-item': item.kind,
-                    'data-kind': item.kind,
-                    title: item.label,
-                    onClick: () => jumpToOutlineItem(item),
+                    className: 'dsh-powertoys-outline-row',
+                    'data-starred': starred ? 'true' : 'false',
                   },
-                    React.createElement('span', { className: 'dsh-powertoys-outline-tag' }, item.tag),
-                    React.createElement('span', { className: 'dsh-powertoys-outline-text' }, item.label),
-                  ),
-                ),
+                    React.createElement('button', {
+                      type: 'button',
+                      className: 'dsh-powertoys-outline-item',
+                      'data-powertoys-outline-item': item.kind,
+                      'data-kind': item.kind,
+                      title: item.label,
+                      onClick: () => jumpToOutlineItem(item),
+                    },
+                      React.createElement('span', { className: 'dsh-powertoys-outline-tag' }, item.tag),
+                      React.createElement('span', { className: 'dsh-powertoys-outline-text' }, item.label),
+                    ),
+                    React.createElement('button', {
+                      type: 'button',
+                      className: 'dsh-powertoys-outline-star',
+                      'data-powertoys-outline-star': item.bookmarkKey,
+                      'data-starred': starred ? 'true' : 'false',
+                      'aria-label': starred ? '取消书签' : '收藏到书签',
+                      title: starred ? '取消书签' : '收藏到书签',
+                      onClick: () => bookmarksStore.toggle(item.bookmarkKey),
+                    }, React.createElement(StarIcon, { filled: starred })),
+                  )
+                }),
               ),
         )
       : null,
@@ -707,23 +750,31 @@ export function FindBar() {
 /** Header magnifier that opens the find bar by pointer. */
 export function FindButton() {
   const enabled = useFeatureEnabled('find')
-  if (!enabled) return null
+  const hubMode = useHubMode()
+  const concealed = useSlotConcealed('find')
+  if (!enabled || hubMode) return null
   return React.createElement('button', {
     type: 'button',
     className: 'dsh-powertoys-icon',
+    'data-pt-flight-id': 'find',
+    style: concealed ? { visibility: 'hidden' } : undefined,
     title: '在会话中查找（Ctrl+Alt+Shift+F，或 Ctrl+Shift+F）',
     'aria-label': '在会话中查找',
     // Seed from the current selection so a highlighted phrase becomes the
     // query. The bar picks it up and selects the field for replacement.
-    onClick: openFindBar,
+    onClick: () => openFindBar(),
   }, React.createElement(SearchIcon))
 }
 
 /** Publish the find-open event, seeding from the current selection. */
-export function openFindBar() {
+export function openFindBar(opts = {}) {
   if (!isFeatureEnabled('find')) return
-  const seed = window.getSelection()?.toString() ?? ''
-  window.dispatchEvent(new CustomEvent(FIND_OPEN_EVENT, { detail: { seed } }))
+  const seed = typeof opts?.seed === 'string'
+    ? opts.seed
+    : (window.getSelection()?.toString() ?? '')
+  window.dispatchEvent(new CustomEvent(FIND_OPEN_EVENT, {
+    detail: { seed, openOutline: opts?.openOutline === true },
+  }))
 }
 
 /**

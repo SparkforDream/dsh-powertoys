@@ -12,10 +12,16 @@ export const RELOAD_ID = 'powertoys:reload'
 export const ALERT_ID = 'powertoys:alert'
 export const TURNEND_ID = 'powertoys:turnend'
 export const COMPOSER_TURNEND_ID = 'powertoys:composer-turnend'
+export const COMPOSER_SNIPPETS_ID = 'powertoys:composer-snippets'
+export const COMPOSER_HUB_ID = 'powertoys:composer-hub'
+export const HEADER_BRIDGE_ID = 'powertoys:header-bridge'
 export const WATCHDOG_ID = 'powertoys:watchdog'
+export const HUB_OVERLAY_ID = 'powertoys:hub'
+export const FLIGHT_OVERLAY_ID = 'powertoys:flight'
 export const STYLE_ID = 'dsh-powertoys-style'
 export const PANEL_ID = 'dsh-powertoys-panel'
 export const FIND_OPEN_EVENT = 'dsh-powertoys:find-open'
+export const HUB_OPEN_EVENT = 'dsh-powertoys:hub-open'
 export const HIGHLIGHT_ALL = 'dsh-powertoys-find'
 export const HIGHLIGHT_CURRENT = 'dsh-powertoys-find-current'
 
@@ -24,6 +30,9 @@ export const NOTIFY_KEY = 'dsh-powertoys:notify'
 export const EXPORT_PREFS_KEY = 'dsh-powertoys:export'
 export const FIND_PREFS_KEY = 'dsh-powertoys:find'
 export const WATCHDOG_PREFS_KEY = 'dsh-powertoys:watchdog'
+export const LAYOUT_PREFS_KEY = 'dsh-powertoys:layout'
+export const SNIPPETS_KEY = 'dsh-powertoys:snippets'
+export const BOOKMARKS_KEY = 'dsh-powertoys:bookmarks'
 export const AUDIO_DB = 'dsh-powertoys-audio'
 export const AUDIO_STORE = 'clips'
 export const CUSTOM_CLIP = 'custom'
@@ -96,6 +105,20 @@ export const MODULES = [
     description: '只读旁路监听思考流、回复正文与工具调用：实时揪出复读死循环、正文刷屏、工具交替乒乓、跨工具连续报错与整轮累计空转，弹卡展示命中原句并支持本轮静音与响铃（绝不擅自强停）。',
     defaultEnabled: true,
   },
+  {
+    id: 'snippets',
+    slotId: COMPOSER_SNIPPETS_ID,
+    title: '快捷提示词库',
+    description: '在对话框右侧或命令总控台一键插入常用指令模板，支持分组检索、自定义增删与光标定位，纯本地存储。',
+    defaultEnabled: true,
+  },
+  {
+    id: 'commandPalette',
+    slotId: HUB_OVERLAY_ID,
+    title: '命令总控面板',
+    description: '快捷键（Ctrl/Cmd+Alt+Shift+P）随时模糊检索并执行全部 PowerToys 功能；开启顶部「总控收纳」时作为全界面唯一纸盒入口。',
+    defaultEnabled: true,
+  },
 ]
 
 export const DEFAULT_FEATURES = Object.fromEntries(
@@ -126,4 +149,37 @@ export function writeStorageJson(key, value) {
   } catch (error) {
     // Quota or a locked-down profile: the value still lives in memory.
   }
+}
+
+/**
+ * Resolve a plugin host route (`powertoys/lifecycle`, `open-in-app/open`, etc.)
+ * safely against the DSH app root so SPA sub-routes (`/sessions/xxx`,
+ * `/settings/powertoys`) never turn relative fetches into 404s, while still
+ * preserving reverse-proxy `<base href>` prefixes and minimal test stubs.
+ */
+export function hostRouteUrl(routePath) {
+  const clean = String(routePath ?? '').replace(/^\/+/, '')
+  if (typeof document === 'undefined' || typeof document.baseURI !== 'string' || document.baseURI === '') {
+    return clean
+  }
+  try {
+    const baseTag = typeof document.querySelector === 'function' ? document.querySelector('base[href]') : null
+    if (baseTag && typeof baseTag.href === 'string' && baseTag.href !== '') {
+      const dir = new URL(baseTag.href)
+      dir.search = ''
+      dir.hash = ''
+      if (!dir.pathname.endsWith('/')) dir.pathname += '/'
+      return new URL(clean, dir).href
+    }
+    const pageUrl = new URL(document.baseURI)
+    if (pageUrl.protocol === 'dsh-app:') {
+      return `${pageUrl.protocol}//${pageUrl.host}/${clean}`
+    }
+    if (pageUrl.protocol === 'http:' || pageUrl.protocol === 'https:') {
+      return `/${clean}`
+    }
+  } catch {
+    // Fall back to relative path in non-standard test environments
+  }
+  return clean
 }

@@ -179,9 +179,9 @@ for (const entry of registrations) {
 }
 
 console.log('\nassertions:')
-check('header utilities entries', names.filter(n => n === 'conversation.session.header.utilities').length, 5)
-check('composer right entries', names.filter(n => n === 'conversation.input.right').length, 1)
-check('overlay entries', names.filter(n => n === 'shell.overlay').length, 4)
+check('header utilities entries', names.filter(n => n === 'conversation.session.header.utilities').length, 6)
+check('composer right entries', names.filter(n => n === 'conversation.input.right').length, 3)
+check('overlay entries', names.filter(n => n === 'shell.overlay').length, 6)
 check('settings section entries', names.filter(n => n === 'settings.section').length, 1)
 check('no duplicate ids', ids.length - new Set(ids).size, 0)
 check('every entry carries an id', ids.every(id => typeof id === 'string' && id !== ''), true)
@@ -200,6 +200,7 @@ const headerOrders = registrations
 check('header entries are ordered and distinct', headerOrders.length - new Set(headerOrders).size, 0)
 
 const expectedIds = [
+  'powertoys:header-bridge',
   'powertoys:explorer',
   'powertoys:duration',
   'powertoys:find',
@@ -209,15 +210,23 @@ const expectedIds = [
   'powertoys:alert',
   'powertoys:turnend',
   'powertoys:watchdog',
+  'powertoys:hub',
+  'powertoys:flight',
   'powertoys:composer-turnend',
+  'powertoys:composer-snippets',
+  'powertoys:composer-hub',
   'powertoys',
 ]
-check('all 8 modular features + settings slots registered', expectedIds.every(id => ids.includes(id)), true)
+check('all 10 modular features + bridge + settings slots registered', expectedIds.every(id => ids.includes(id)), true)
 check('no unexpected registrations', ids.filter(id => !expectedIds.includes(id)).length, 0)
 
 const findShortcut = shortcutRegistrations.find(entry => entry.id === 'powertoys.find')
 check('powertoys.find shortcut registered', findShortcut !== undefined, true)
 check('powertoys.find shortcut resolves handled by default', findShortcut?.resolve?.()?.status, 'handled')
+
+const hubShortcut = shortcutRegistrations.find(entry => entry.id === 'powertoys.hub')
+check('powertoys.hub shortcut registered', hubShortcut !== undefined, true)
+check('powertoys.hub shortcut resolves handled by default', hubShortcut?.resolve?.()?.status, 'handled')
 
 console.log('')
 console.log(failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`)

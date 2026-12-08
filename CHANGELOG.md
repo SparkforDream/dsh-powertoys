@@ -2,6 +2,41 @@
 
 本文件记录 `dsh-powertoys` 各版本的功能新增、修复与行为变更。
 
+## [v0.8.0] - 2026-12-08 · 纸盒总控台、快捷提示词库与长会话书签
+
+新增可选的「总控收纳」极简布局与居中液态玻璃命令总控台，并补上常用提示词库与长会话星标书签；默认仍保持原有平铺排布，老版本升级零打扰。
+
+### ✨ 新增与体验升级
+- **双排布模式可选（平铺展开 / 总控收纳）**：
+  - 默认保留现有顶栏 + 对话框平铺排布，可在 **设置 → DSH PowerToys → 界面排布方式** 随时一键切换；
+  - 开启「**总控收纳**」后，全部顶栏与对话框按钮自动收进纸盒，全界面仅在**对话框右侧**保留 1 枚带实时状态微光点的纸盒总控按钮。
+- **真实主界面「纸盒收纳 & 炸开飞行」全屏动效**：
+  - 切换为总控时，所有已开启功能从顶栏与对话框真实位置沿发光贝塞尔弧线飞入纸盒并啪哒合盖，随后合盖纸盒滑入对话框右侧点亮总控盒按钮；
+  - 取消总控时，目标按钮提前零抖动空白占位，纸盒炸开后**仅已开启的功能**拖着彩色弧形轨迹依次飞向右上角与对话框真实槽位，**飞到哪一个、哪一个才在原位显现**（在设置页切换后返回会话同样自动播放）。
+- **液态玻璃命令总控面板（`commandPalette`）**：
+  - 点击对话框总控按钮或按 `Ctrl/Cmd+Alt+Shift+P` 随时唤起（平铺模式亦可直达），模糊搜索 + 方向键/回车直达全部已开启工具、看门狗灵敏度切换、提示词插入与排布模式切换。
+- **快捷提示词库（`snippets`）**：
+  - 内置 4 条高频工程模板，支持分组检索、自定义增删、光标定位符 `{{cursor}}` 与一键注入输入框（兼容 React 受控文本框与富文本，非会话页自动降级复制到剪贴板）。
+- **长会话书签（并入 `find` 大纲）**：
+  - 会话大纲抽屉新增 `★ 书签` 筛选标签与每行一键标星按钮，长对话关键结论一步跳回。
+- **插件内单独检查与下载更新（设置页底部）**：
+  - 在设置页所有模块下方、作者链接徽章正上方新增「**插件更新**」卡片，支持一键检查 npm 最新版本（内置 npmmirror 镜像容灾回落）并单独下载安装更新本插件（自动保护本地开发链接目录）。
+
+### 🛡️ 修复与优化
+- **修复二级路由下宿主接口 404**：所有前端 `fetch` / `EventSource` 改用根路径解析（兼容 `dsh-app://app`、Web 根路径与反代 `<base>` 前缀），解决进入会话页或设置页后刷新菜单误报「需重启生效」与检查更新 404 的问题。
+- **重构 Windows 桌面端「重启 / 优雅关闭 DSH」为无黑框秒级退出**：彻底抛弃 `powershell.exe` / `taskkill.exe`，改用 GUI 子系统 `wscript.exe` + 纯 WMI 脱离 Electron 进程树执行，零终端弹窗、重启后不绑定终端生命周期；优先终止主窗口再清扫进程树，约 0.5 秒干净完成；前端「刷新页面」永不置灰，超时解除锁定提升至 10 秒。
+- **修复搜索栏与大纲书签的 React Hook 顺序问题**：修复 `FindBar` 提前 `return` 后调用 `useMemo` 引发的渲染崩溃（并在 `test/client-render.mjs` 微型 React 运行时内新增严格 Hook 顺序与数量校验，杜绝同类回归）。
+
+<details>
+<summary>🔧 面向开发者：架构与接口变更</summary>
+
+- 新增 `src/client/stores/hub-bridge.js` 与顶栏无头桥接 `SessionHeaderBridge`（`powertoys:header-bridge`），在总控收纳隐藏顶栏按钮时仍实时同步 `sessionId`、`cwd`、`sessionTitle`、`stats` 与 `nodes`。
+- 新增 `src/client/modules/hub.js`（`HubComposerButton`、`CommandHubModal`、`buildHubCommands`、`scope_onHubKeydown`）、`src/client/modules/snippets.js`（`SnippetsComposerButton`、`insertTextIntoComposer`）、`src/client/modules/layout-flight.js`（真实坐标全屏 FLIP 纸盒收纳/炸开飞行层）、`src/client/components/layout-stage.js`（`LayoutModeStage` SVG 纸盒动效舞台）与后端 `lib/host/updater.js`（鉴权 `/powertoys/update` 检查与单插件更新路由）。
+- `src/client/stores/config.js` 新增持久化存储 `layoutPrefsStore`（`dsh-powertoys:layout`）、`snippetsStore`（`dsh-powertoys:snippets`）与 `bookmarksStore`（`dsh-powertoys:bookmarks`），并纳入 `resetAllConfig`。
+- `scripts/build-client.mjs` 打包清单扩展至 23 个 ESM 模块并重生成 `lib/client.js`；新增 `test/hub-and-snippets.mjs` 与 `test/update-route.mjs`，并扩展 `test/client-registration.mjs` / `test/client-render.mjs` / `test/shutdown-route.mjs`（共 11 套测试套件）。
+
+</details>
+
 ## [v0.7.1] - 2026-12-07 · 思考看门狗进阶版（正文复读 / 工具乒乓 / 报错风暴 / 本轮静音）
 
 把 `v0.7.0` 看门狗从「单步思考监控」升级为覆盖 **思考流 + 回复正文 + 工具链 + 整轮累计** 的全链路只读守卫，并新增一键「本轮静音」与设置页实时运行概览，照旧零侵入、绝不擅自强停。
