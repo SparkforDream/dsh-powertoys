@@ -175,7 +175,7 @@ writeFileSync('out.jsonl', zlib.zstdDecompressSync(readFileSync(process.argv[1])
 
 ## 七、跨会话搜索与一键定位（0.9.0）
 
-- **宿主侧**：`lib/host/search.js` 先查内存/会话索引，再扫描磁盘 `.jsonl.zstd`（多帧解压，按 mtime 缓存，排除子代理）。每个会话最多返回 12 处命中 `matches: [{ seq, turn, role, snippet, anchorPhrase }]` 与 `matchCount`；片段输出前对 `sk-*`、`gh*_`、`npm_*`、`AKIA*`、`Bearer` 等敏感串脱敏为 `[已脱敏]`。日志文件名不再写死（`pickSessionLogFile`），适应 DSH 升级后的版本号变化。
+- **宿主侧**：`lib/host/search.js` 按五步合并结果：① DSH 原生 `sessionQuery` 的正文索引；② 会话标题匹配；③ 内存中存活会话的逐条扫描（补 CJK 子串与最新轮次）；④ 磁盘 `.jsonl.zstd` / `.jsonl` 冷会话扫描（多帧解压，按 mtime 缓存，排除 `origin: subagent`）；⑤ 对缺少 `matchSeq` / `matches[]` 的命中用磁盘数据补全。每个会话最多返回 12 处命中 `matches: [{ seq, turn, role, snippet, anchorPhrase }]` 与 `matchCount`；片段输出前对 `sk-*`、`gh*_`、`npm_*`、`AKIA*`、`Bearer` 等敏感串脱敏为 `[已脱敏]`。日志文件名不再写死（`pickSessionLogFile`），适应 DSH 升级后的版本号变化。
 - **前端侧**：点击命中后切换会话，等待占位消失、再用 `sessions` 服务的 `loadThrough(seq)` / `loadOlder()` 翻载历史，按 `anchorPhrase` 定位并高亮。`sessions` 通过可选子注入获取，不阻塞插件激活。
 
 ## 八、跑在陬生环境里的健壮性设计（0.9.0）
