@@ -13,7 +13,13 @@ import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
 import { span } from '../format.js'
 import { DownloadIcon } from '../icons.js'
-import { exportPrefsStore, useExportPrefs, useFeatureEnabled, useHubMode } from '../stores/config.js'
+import {
+  EXPORT_FORMAT_OPTIONS,
+  exportPrefsStore,
+  useExportPrefs,
+  useFeatureEnabled,
+  useHubMode,
+} from '../stores/config.js'
 import { useSlotConcealed } from '../stores/hub-bridge.js'
 
 /* ---------------- ⑦ export markdown ---------------- */
@@ -24,14 +30,15 @@ function formatClientStamp(ms) {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
 }
 
-export function buildClientExportFilename(title, now = Date.now()) {
+export function buildClientExportFilename(title, now = Date.now(), ext = 'md') {
   const cleaned = String(title || 'dsh-session')
     .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 48)
     .trim()
-  return `${cleaned || 'dsh-session'}-${formatClientStamp(now)}.md`
+  const safeExt = ext === 'html' || ext === 'json' ? ext : 'md'
+  return `${cleaned || 'dsh-session'}-${formatClientStamp(now)}.${safeExt}`
 }
 
 function extractClientContentText(content) {
@@ -143,11 +150,11 @@ export function renderLoadedNodesFallback(nodesIterable, { title, prefs, stats }
   }
 }
 
-export function triggerMarkdownDownload(filename, markdown) {
+export function triggerMarkdownDownload(filename, content, mimeType = 'text/markdown;charset=utf-8') {
   if (typeof Blob !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return false
   }
-  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+  const blob = new Blob([content], { type: mimeType })
   const href = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = href
@@ -199,6 +206,14 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     ? useProjection('powertoysStats')
     : undefined
 
+  let loadedUserTurns = 0
+  if (nodes !== undefined && typeof nodes.values === 'function') {
+    for (const node of nodes.values()) {
+      if (node && (node.kind === 'user' || node.role === 'user')) loadedUserTurns += 1
+    }
+  }
+  const totalTurns = Math.max(Number(stats?.turns) || 0, loadedUserTurns)
+
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState({ tone: '', text: '' })
@@ -235,43 +250,69 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     if (!id) {
       throw new Error('当前会话尚未就绪')
     }
+    const exportFormat = prefs.format === 'html' || prefs.format === 'json' ? prefs.format : 'md'
     const params = new URLSearchParams({
       sessionId: id,
       includeThinking: prefs.includeThinking ? '1' : '0',
       includeTools: prefs.includeTools ? '1' : '0',
       includeStats: prefs.includeStats ? '1' : '0',
       format: 'json',
+      exportFormat,
     })
+    if (prefs.rangeMode === 'last') {
+      params.set('last', String(prefs.lastTurns || 5))
+    } else if (prefs.rangeMode === 'custom') {
+      params.set('from', String(prefs.fromTurn || 1))
+      params.set('to', String(prefs.toTurn || 10))
+    }
     if (sessionTitle) params.set('title', String(sessionTitle))
+
+    const mimeByFormat = {
+      md: 'text/markdown;charset=utf-8',
+      html: 'text/html;charset=utf-8',
+      json: 'application/json;charset=utf-8',
+    }
 
     try {
       const res = await fetch(hostRouteUrl(`powertoys/export-md?${params.toString()}`))
       if (res.ok) {
         const body = await res.json().catch(() => null)
-        if (body !== null && typeof body.markdown === 'string') {
+        const content = typeof body?.content === 'string'
+          ? body.content
+          : (typeof body?.markdown === 'string' ? body.markdown : null)
+        if (body !== null && content !== null) {
           return {
-            filename: body.filename || buildClientExportFilename(sessionTitle),
-            markdown: body.markdown,
+            filename: body.filename || buildClientExportFilename(sessionTitle, Date.now(), exportFormat),
+            content,
+            markdown: content,
+            mimeType: body.mimeType || mimeByFormat[exportFormat],
+            exportFormat,
             fallback: false,
+            // Long sessions can stop at the loaded window; say so rather than
+            // hand over a file that silently lost the rest of the conversation.
+            truncated: body.truncated === true,
+            truncatedReason: typeof body.truncatedReason === 'string' ? body.truncatedReason : '',
           }
         }
       }
       if (res.status === 404) {
-        return renderLoadedNodesFallback(nodes?.values?.(), {
+        const fb = renderLoadedNodesFallback(nodes?.values?.(), {
           title: sessionTitle,
           prefs,
           stats,
         })
+        return { ...fb, content: fb.markdown, mimeType: 'text/markdown;charset=utf-8', exportFormat: 'md' }
       }
       const err = await res.json().catch(() => null)
       throw new Error(err?.message || `导出请求失败（HTTP ${res.status}）`)
     } catch (error) {
       if (nodes !== undefined && typeof nodes.values === 'function') {
-        return renderLoadedNodesFallback(nodes.values(), {
+        const fb = renderLoadedNodesFallback(nodes.values(), {
           title: sessionTitle,
           prefs,
           stats,
         })
+        return { ...fb, content: fb.markdown, mimeType: 'text/markdown;charset=utf-8', exportFormat: 'md' }
       }
       throw error
     }
@@ -283,24 +324,32 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     setStatus({ tone: '', text: '' })
     try {
       const payload = await resolveExportPayload()
-      const charCount = payload.markdown.length
+      const text = payload.content ?? payload.markdown
+      const charCount = text.length
+      // A host-side gap beats a fallback explanation: the export really is
+      // partial, and the reason names where it stopped.
+      const gapNote = payload.truncated === true
+        ? `；${payload.truncatedReason || '导出内容不完整'}`
+        : (payload.fallback ? '；重启 DSH 后可导出完整历史' : '')
+      const tone = (payload.truncated === true || payload.fallback) ? 'warn' : 'ok'
       if (mode === 'download') {
-        const ok = triggerMarkdownDownload(payload.filename, payload.markdown)
+        const ok = triggerMarkdownDownload(payload.filename, text, payload.mimeType)
         if (!ok) throw new Error('当前环境不支持浏览器文件下载')
         setStatus({
-          tone: payload.fallback ? 'warn' : 'ok',
+          tone,
           text: payload.fallback
-            ? `已下载已加载内容（${charCount} 字；重启 DSH 后可导出完整历史）`
-            : `已下载 ${payload.filename}（${charCount} 字）`,
+            ? `已下载已加载内容（${charCount} 字${gapNote}）`
+            : `已下载 ${payload.filename}（${charCount} 字${gapNote}）`,
         })
       } else {
-        const ok = await copyMarkdownText(payload.markdown)
+        const ok = await copyMarkdownText(text)
         if (!ok) throw new Error('剪贴板写入被拒绝')
+        const fmtLabel = payload.exportFormat === 'html' ? 'HTML' : (payload.exportFormat === 'json' ? 'JSON' : 'Markdown')
         setStatus({
-          tone: payload.fallback ? 'warn' : 'ok',
+          tone,
           text: payload.fallback
-            ? `已复制已加载内容（${charCount} 字；重启 DSH 后可导出完整历史）`
-            : `已复制 Markdown（${charCount} 字）`,
+            ? `已复制已加载内容（${charCount} 字${gapNote}）`
+            : `已复制 ${fmtLabel}（${charCount} 字${gapNote}）`,
         })
       }
     } catch (error) {
@@ -348,14 +397,93 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
           'data-powertoys-export-menu': 'true',
         },
           React.createElement('div', { className: 'dsh-powertoys-glass-head' },
-            React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '导出 Markdown'),
-            React.createElement('span', { className: 'dsh-powertoys-glass-pill' }, '.md'),
+            React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '导出会话记录'),
+            React.createElement('span', { className: 'dsh-powertoys-glass-pill' },
+              totalTurns > 0 ? `.${prefs.format || 'md'} · 共 ${totalTurns} 轮` : `.${prefs.format || 'md'}`),
             React.createElement('button', {
               type: 'button',
               className: 'dsh-powertoys-glass-close',
               'aria-label': '关闭导出菜单',
               onClick: closeMenu,
             }, '×'),
+          ),
+          React.createElement('div', { className: 'dsh-powertoys-export-seg', role: 'group', 'aria-label': '导出格式' },
+            ...EXPORT_FORMAT_OPTIONS.map(opt => React.createElement('button', {
+              key: opt.id,
+              type: 'button',
+              className: 'dsh-powertoys-export-seg-btn',
+              'data-active': (prefs.format || 'md') === opt.id ? 'true' : 'false',
+              onClick: () => {
+                exportPrefsStore.set({ format: opt.id })
+                setStatus({ tone: '', text: '' })
+              },
+            }, opt.id.toUpperCase())),
+          ),
+          React.createElement('div', { className: 'dsh-powertoys-export-range' },
+            React.createElement('div', { className: 'dsh-powertoys-export-seg', role: 'group', 'aria-label': '轮次范围' },
+              React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-export-seg-btn',
+                'data-active': (prefs.rangeMode || 'all') === 'all' ? 'true' : 'false',
+                onClick: () => exportPrefsStore.set({ rangeMode: 'all' }),
+              }, '全部轮次'),
+              React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-export-seg-btn',
+                'data-active': prefs.rangeMode === 'last' ? 'true' : 'false',
+                onClick: () => exportPrefsStore.set({ rangeMode: 'last' }),
+              }, '最近 N 轮'),
+              React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-export-seg-btn',
+                'data-active': prefs.rangeMode === 'custom' ? 'true' : 'false',
+                onClick: () => {
+                  const patch = { rangeMode: 'custom' }
+                  if (totalTurns > 0) {
+                    patch.fromTurn = Math.min(prefs.fromTurn ?? 1, totalTurns)
+                    patch.toTurn = totalTurns
+                  }
+                  exportPrefsStore.set(patch)
+                },
+              }, '指定起止'),
+            ),
+            prefs.rangeMode === 'last'
+              ? React.createElement('div', { className: 'dsh-powertoys-export-range-inputs' },
+                  React.createElement('span', null, '最近'),
+                  React.createElement('input', {
+                    type: 'number',
+                    min: 1,
+                    max: totalTurns > 0 ? totalTurns : 200,
+                    'aria-label': '最近轮次数',
+                    value: prefs.lastTurns ?? 5,
+                    onChange: event => exportPrefsStore.set({ lastTurns: Number(event.target.value) || 1 }),
+                  }),
+                  React.createElement('span', null, totalTurns > 0 ? `轮（共 ${totalTurns} 轮）` : '轮'),
+                )
+              : null,
+            prefs.rangeMode === 'custom'
+              ? React.createElement('div', { className: 'dsh-powertoys-export-range-inputs' },
+                  React.createElement('span', null, '第'),
+                  React.createElement('input', {
+                    type: 'number',
+                    min: 1,
+                    max: totalTurns > 0 ? totalTurns : 999,
+                    'aria-label': '起始轮次',
+                    value: prefs.fromTurn ?? 1,
+                    onChange: event => exportPrefsStore.set({ fromTurn: Number(event.target.value) || 1 }),
+                  }),
+                  React.createElement('span', null, '～'),
+                  React.createElement('input', {
+                    type: 'number',
+                    min: 1,
+                    max: totalTurns > 0 ? totalTurns : 999,
+                    'aria-label': '结束轮次',
+                    value: prefs.toTurn ?? (totalTurns > 0 ? totalTurns : 10),
+                    onChange: event => exportPrefsStore.set({ toTurn: Number(event.target.value) || 1 }),
+                  }),
+                  React.createElement('span', null, totalTurns > 0 ? `轮 / 共 ${totalTurns} 轮` : '轮'),
+                )
+              : null,
           ),
           React.createElement('label', { className: 'dsh-powertoys-glass-row dsh-powertoys-export-opt' },
             React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '包含思考过程'),
@@ -400,7 +528,7 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
               'data-powertoys-export-action': 'download',
               disabled: busy !== '',
               onClick: () => runAction('download'),
-            }, busy === 'download' ? '导出中…' : '下载 .md'),
+            }, busy === 'download' ? '导出中…' : `下载 .${prefs.format || 'md'}`),
             React.createElement('button', {
               type: 'button',
               className: 'dsh-powertoys-alarm-btn',

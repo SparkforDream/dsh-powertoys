@@ -44,6 +44,7 @@ import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from '../stores/turn-en
 import { hubBridgeStore, layoutFlightStore, openCommandHub, useHubBridge, useSlotConcealed } from '../stores/hub-bridge.js'
 import { resolveFileManagerApp } from './explorer.js'
 import { fetchLifecycleInfo } from './reload.js'
+import { clearReminderBadge } from './reminders.js'
 import { openFindBar } from './find.js'
 import {
   buildClientExportFilename,
@@ -202,6 +203,24 @@ export function buildHubCommands({
       icon: 'download',
     })
     items.push({
+      id: 'export-html',
+      group: '会话工具',
+      title: '导出排版网页（.html）',
+      subtitle: '生成单文件离线可打印对话归档',
+      keywords: 'export html print web 导出 网页 打印',
+      disabled: !bridge.sessionId,
+      icon: 'download',
+    })
+    items.push({
+      id: 'export-json',
+      group: '会话工具',
+      title: '导出结构化数据（.json）',
+      subtitle: '导出带轮次与统计元数据的标准 JSON',
+      keywords: 'export json data 导出 数据',
+      disabled: !bridge.sessionId,
+      icon: 'download',
+    })
+    items.push({
       id: 'export-copy',
       group: '会话工具',
       title: '复制纯净 Markdown 到剪贴板',
@@ -209,6 +228,16 @@ export function buildHubCommands({
       keywords: 'copy markdown clipboard 复制',
       disabled: !bridge.sessionId,
       icon: 'download',
+    })
+  }
+  if (on('reminders')) {
+    items.push({
+      id: 'reminders-clear-badge',
+      group: '提醒与守卫',
+      title: '清除任务栏 / 标签页提醒圆点',
+      subtitle: '立即消掉当前任务栏图标与网页标题上的未读圆点',
+      keywords: 'badge dot clear taskbar favicon 圆点 清除 提醒',
+      icon: 'bell',
     })
   }
   if (on('turnEnd')) {
@@ -408,19 +437,21 @@ export function CommandHubModal() {
 
   const clampedIdx = filtered.length === 0 ? 0 : Math.min(activeIdx, filtered.length - 1)
 
-  const runExport = useCallback(async mode => {
+  const runExport = useCallback(async (mode, exportFormat = 'md') => {
     const id = String(bridge.sessionId || '').trim()
     if (!id) {
       setStatus({ tone: 'warn', text: '当前会话尚未就绪' })
       return
     }
-    setStatus({ tone: '', text: mode === 'download' ? '正在打包 Markdown…' : '正在生成 Markdown…' })
+    const fmtLabel = exportFormat === 'html' ? 'HTML' : (exportFormat === 'json' ? 'JSON' : 'Markdown')
+    setStatus({ tone: '', text: mode === 'download' ? `正在打包 ${fmtLabel}…` : `正在生成 ${fmtLabel}…` })
     const params = new URLSearchParams({
       sessionId: id,
       includeThinking: exportPrefs.includeThinking ? '1' : '0',
       includeTools: exportPrefs.includeTools ? '1' : '0',
       includeStats: exportPrefs.includeStats ? '1' : '0',
       format: 'json',
+      exportFormat,
     })
     if (bridge.sessionTitle) params.set('title', bridge.sessionTitle)
 
@@ -429,26 +460,31 @@ export function CommandHubModal() {
       const res = await fetch(hostRouteUrl(`powertoys/export-md?${params.toString()}`))
       if (res.ok) {
         const body = await res.json().catch(() => null)
-        if (body !== null && typeof body.markdown === 'string') {
+        const content = typeof body?.content === 'string'
+          ? body.content
+          : (typeof body?.markdown === 'string' ? body.markdown : null)
+        if (body !== null && content !== null) {
           payload = {
-            filename: body.filename || buildClientExportFilename(bridge.sessionTitle),
-            markdown: body.markdown,
+            filename: body.filename || buildClientExportFilename(bridge.sessionTitle, Date.now(), exportFormat),
+            content,
+            mimeType: body.mimeType || 'text/markdown;charset=utf-8',
           }
         }
       }
       if (payload === null) {
-        payload = renderLoadedNodesFallback(bridge.nodes?.values?.(), {
+        const fb = renderLoadedNodesFallback(bridge.nodes?.values?.(), {
           title: bridge.sessionTitle,
           prefs: exportPrefs,
           stats: bridge.stats,
         })
+        payload = { filename: fb.filename, content: fb.markdown, mimeType: 'text/markdown;charset=utf-8' }
       }
       if (mode === 'download') {
-        const ok = triggerMarkdownDownload(payload.filename, payload.markdown)
+        const ok = triggerMarkdownDownload(payload.filename, payload.content, payload.mimeType)
         setStatus({ tone: ok ? 'ok' : 'warn', text: ok ? `已下载 ${payload.filename}` : '触发下载失败' })
       } else {
-        const ok = await copyMarkdownText(payload.markdown)
-        setStatus({ tone: ok ? 'ok' : 'warn', text: ok ? `已复制 Markdown（${payload.markdown.length} 字）` : '剪贴板写入失败' })
+        const ok = await copyMarkdownText(payload.content)
+        setStatus({ tone: ok ? 'ok' : 'warn', text: ok ? `已复制 ${fmtLabel}（${payload.content.length} 字）` : '剪贴板写入失败' })
       }
     } catch (error) {
       setStatus({ tone: 'warn', text: error?.message || '导出失败' })
@@ -488,11 +524,24 @@ export function CommandHubModal() {
       return
     }
     if (item.id === 'export-download') {
-      await runExport('download')
+      await runExport('download', 'md')
+      return
+    }
+    if (item.id === 'export-html') {
+      await runExport('download', 'html')
+      return
+    }
+    if (item.id === 'export-json') {
+      await runExport('download', 'json')
       return
     }
     if (item.id === 'export-copy') {
-      await runExport('copy')
+      await runExport('copy', 'md')
+      return
+    }
+    if (item.id === 'reminders-clear-badge') {
+      await clearReminderBadge()
+      setStatus({ tone: 'ok', text: '已清除任务栏与标签页提醒圆点' })
       return
     }
     if (item.id === 'turnend-alert') {
@@ -542,9 +591,16 @@ export function CommandHubModal() {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: act }),
         })
+        const body = await res.json().catch(() => ({}))
         setStatus({
           tone: res.ok ? 'ok' : 'warn',
-          text: res.ok ? (act === 'restart' ? '已发出重启指令…' : '已发出关闭指令…') : `操作失败（HTTP ${res.status}）`,
+          // Surface the host's own explanation (e.g. script host disabled,
+          // helper exited non-zero) instead of a bare status code: the Command
+          // Hub is the only route to these actions when Hub Mode hides the
+          // header menu, so losing the reason here loses it entirely.
+          text: res.ok
+            ? (act === 'restart' ? '已发出重启指令…' : '已发出关闭指令…')
+            : (body.message || `操作失败（HTTP ${res.status}）`),
         })
       } catch (err) {
         setStatus({ tone: 'warn', text: String(err?.message || '请求失败') })

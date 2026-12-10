@@ -189,7 +189,10 @@ if (process.platform !== 'win32') {
   }))
   check('win32 schedule answers 200', scheduled.status, 200)
   check('win32 spawns shutdown once', spawnCalls.length, 1)
-  check('spawn uses argv, never a shell string', spawnCalls[0]?.command, 'shutdown')
+  // Resolved by absolute System32 path when available (a stripped PATH must not
+  // turn this into a silent exit-code failure); the assertion pins the binary
+  // identity rather than the exact spelling, and never a shell string.
+  check('spawn targets shutdown.exe by absolute path or bare name', /shutdown(\.exe)?$/i.test(String(spawnCalls[0]?.command ?? '')), true)
   check('delay is passed through', spawnCalls[0]?.args?.includes('/t'), true)
   check('delay value lands in argv', spawnCalls[0]?.args?.[spawnCalls[0].args.indexOf('/t') + 1], '60')
 

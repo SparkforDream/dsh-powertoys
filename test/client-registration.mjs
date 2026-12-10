@@ -181,7 +181,7 @@ for (const entry of registrations) {
 console.log('\nassertions:')
 check('header utilities entries', names.filter(n => n === 'conversation.session.header.utilities').length, 6)
 check('composer right entries', names.filter(n => n === 'conversation.input.right').length, 3)
-check('overlay entries', names.filter(n => n === 'shell.overlay').length, 6)
+check('overlay entries', names.filter(n => n === 'shell.overlay').length, 7)
 check('settings section entries', names.filter(n => n === 'settings.section').length, 1)
 check('no duplicate ids', ids.length - new Set(ids).size, 0)
 check('every entry carries an id', ids.every(id => typeof id === 'string' && id !== ''), true)
@@ -212,6 +212,7 @@ const expectedIds = [
   'powertoys:watchdog',
   'powertoys:hub',
   'powertoys:flight',
+  'powertoys:reminders',
   'powertoys:composer-turnend',
   'powertoys:composer-snippets',
   'powertoys:composer-hub',

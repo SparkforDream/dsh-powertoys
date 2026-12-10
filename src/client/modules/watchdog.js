@@ -12,6 +12,7 @@ import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
 import { WatchdogIcon } from '../icons.js'
 import { playAlert } from '../audio.js'
+import { notifyBus } from '../stores/notify-bus.js'
 import {
   useFeatureEnabled,
   useNotifyConfig,
@@ -129,6 +130,13 @@ export function WatchdogOverlay({ openSession }) {
     for (const alert of list) {
       if (!alert || !alert.id || notifiedIdsRef.current.has(alert.id)) continue
       notifiedIdsRef.current.add(alert.id)
+      notifyBus.emit({
+        type: 'watchdog-alert',
+        sessionId: alert.sessionId || '',
+        title: alert.title || '思考看门狗告警',
+        summary: alert.summary || alert.evidence || '',
+        level: alert.severity === 'critical' ? 'critical' : 'warn',
+      })
       const shouldRing = alert.severity === 'critical'
         ? p.ringOnCritical !== false
         : p.ringOnWarning === true
@@ -197,6 +205,22 @@ export function WatchdogOverlay({ openSession }) {
         }
         source.addEventListener('snapshot', onSnapshot)
         source.onmessage = onSnapshot
+        // A stream that dies after the handshake (host restart, session
+        // rotation, proxy idle timeout) leaves `source` non-null forever, so
+        // the polling fallback below would never start and the watchdog would
+        // go silent with no visible symptom. Drop back to polling instead:
+        // EventSource reconnects on its own only while the host is reachable,
+        // and this keeps alerts flowing even when it is not.
+        source.onerror = () => {
+          if (disposed) return
+          try { source?.close() } catch { /* already closed */ }
+          source = null
+          if (pollTimer === null) {
+            pollTimer = window.setInterval(() => {
+              if (!disposed) fetchStateOnce()
+            }, 4000)
+          }
+        }
         // Also fetch initial state in case SSE handshake is delayed behind a proxy
         fetchStateOnce()
       } catch {

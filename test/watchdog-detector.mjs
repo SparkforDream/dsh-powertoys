@@ -172,7 +172,6 @@ test('detects identical tool call loop and consecutive same-tool errors', () => 
   const repRes = evaluateToolLoop(repeatHistory)
   assert.equal(repRes?.severity, 'critical')
   assert.equal(repRes?.kind, 'tool-repeat')
-
   // Conservative preset requires 4 identical calls
   assert.equal(evaluateToolLoop(repeatHistory, { sensitivity: 'conservative' }), null)
 
@@ -347,6 +346,78 @@ test('detects cumulative multi-step turn reasoning & tool churn gently', () => {
     ),
     null,
   )
+})
+
+/**
+ * Regression: the false positive reported against v0.9.0.
+ *
+ * Real DSH logs showed 27,617 pairs of `pwsh` calls whose first 400 argument
+ * characters were identical while the scripts differed further down — every
+ * multi-step shell exploration hit this. Measured over one 487,080-call session,
+ * the truncating signature produced a `tool-repeat` alert on ordinary work.
+ */
+test('does NOT flag long shell scripts that share a 400-char prefix', () => {
+  const prefix = 'cd $env:TEMP; @"\nconst fs=require("fs");const p="D:\\\\deepseek harness\\\\resources\\\\app.asar";\n'
+  const body = 'const x = 1;\n'.repeat(40)
+  const scriptA = `${prefix}${body}console.log("step-A");`
+  const scriptB = `${prefix}${body}console.log("step-B");`
+
+  assert.notEqual(
+    buildToolSignature('pwsh', scriptA),
+    buildToolSignature('pwsh', scriptB),
+    'signatures must differ past the old 400-char truncation point',
+  )
+
+  // Same arguments but different steps: a genuine repeat, must still fire.
+  const history = [1, 2, 3].map(step => ({
+    name: 'pwsh',
+    sig: buildToolSignature('pwsh', scriptA),
+    step,
+    settled: true,
+    isError: false,
+  }))
+  assert.equal(evaluateToolLoop(history)?.kind, 'tool-repeat')
+})
+
+/**
+ * Regression: parallel fan-out must never read as a loop.
+ *
+ * One assistant step can emit dozens of tool calls. They share a `step`, are one
+ * decision, and previously accumulated into a repeat streak. Measured: 339 of
+ * 339 steps in a real session carried more than one call.
+ */
+test('does NOT flag parallel same-step fan-out as a repeat or ping-pong', () => {
+  const sig = buildToolSignature('pwsh', 'identical script')
+  const parallel = Array.from({ length: 12 }, (_, i) => ({
+    name: 'pwsh',
+    sig,
+    step: 7,
+    callId: `call-${i}`,
+    settled: true,
+    isError: false,
+  }))
+  assert.equal(evaluateToolLoop(parallel), null, 'same-step siblings are one decision')
+
+  // The same call returning in later steps IS a loop and must still fire.
+  const acrossSteps = [1, 2, 3, 4].map(step => ({
+    name: 'pwsh', sig, step, settled: true, isError: false,
+  }))
+  assert.equal(evaluateToolLoop(acrossSteps)?.kind, 'tool-repeat')
+
+  // Alternating ping-pong inside a single step is also fan-out, not a cycle.
+  // (Errors are left false here on purpose: a run of failures legitimately
+  // trips the separate error-storm detector, which is not what this asserts.)
+  const sigA = buildToolSignature('read', 'a')
+  const sigB = buildToolSignature('edit', 'b')
+  const intraStep = [
+    { name: 'read', sig: sigA, step: 3, settled: true, isError: false },
+    { name: 'edit', sig: sigB, step: 3, settled: true, isError: false },
+    { name: 'read', sig: sigA, step: 3, settled: true, isError: false },
+    { name: 'edit', sig: sigB, step: 3, settled: true, isError: false },
+    { name: 'read', sig: sigA, step: 3, settled: true, isError: false },
+    { name: 'edit', sig: sigB, step: 3, settled: true, isError: false },
+  ]
+  assert.equal(evaluateToolLoop(intraStep), null, 'intra-step alternation is fan-out')
 })
 
 console.log(`\n${passed} watchdog detector test(s) passed.`)

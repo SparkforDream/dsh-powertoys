@@ -711,13 +711,13 @@ const tree = settings.tree
 
 const inputs = find(tree, n => n.type === 'input').map(n => n.props)
 const moduleCheckboxes = inputs.filter(p => p.type === 'checkbox' && p['data-module'] !== undefined)
-const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette']
-check('has one toggle per module', moduleCheckboxes.length, 10)
+const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette', 'reminders']
+check('has one toggle per module', moduleCheckboxes.length, 11)
 check('covers every module id', moduleCheckboxes.map(p => p['data-module']), moduleIds)
 check('all module toggles default to on', moduleCheckboxes.every(p => p.checked === true), true)
 
 const cards = find(tree, n => n.props?.className === 'dsh-powertoys-module')
-check('renders one card per module', cards.length, 10)
+check('renders one card per module', cards.length, 11)
 check('every module card has a title and description', cards.every(card =>
   find(card, n => n.type === 'b').length >= 1 && find(card, n => n.type === 'small').length >= 1,
 ), true)
@@ -732,7 +732,7 @@ check('interval defaults to 15s', numberInputs[0]?.value, 15)
 check('volume defaults to 60%', inputs.find(p => p.type === 'range')?.value, 0.6)
 
 const selects = find(tree, n => n.type === 'select')
-check('sound, power-action, and watchdog sensitivity pickers present', selects.length, 3)
+check('sound, export format, power-action, watchdog sensitivity, and badge size pickers present', selects.length, 5)
 const soundSelect = find(find(tree, n => n.props?.['data-module'] === 'alert')[0], n => n.type === 'select')[0]
 check('offers 4 sounds (3 built-in + custom)', soundSelect.children.length, 4)
 const powerSelect = find(tree, n => n.props?.['data-role'] === 'turnend-power-action')[0]
@@ -750,7 +750,7 @@ const buttons = find(tree, n => n.type === 'button').map(n => n.children[0])
 check('has a preview button', buttons.includes('试听'), true)
 check('has an import button', buttons.includes('导入音效'), true)
 check('has a reset button', buttons.includes('恢复默认'), true)
-check('has a hidden file input', inputs.filter(p => p.type === 'file').length, 1)
+check('has hidden file inputs for custom audio clip and JSON config import', inputs.filter(p => p.type === 'file').length, 2)
 
 /* ==================================================================== */
 /* 2. config persistence & clamping                                     */
@@ -1946,11 +1946,13 @@ console.log('\nv0.8.0 Hub Mode, paper-box animation & snippets:')
   check('expanded Find button starts pre-concealed on Frame 0 (zero flash before arrival)', findBtnView.tree?.props?.style?.visibility, 'hidden')
   check('expanded Explorer button starts pre-concealed on Frame 0 (zero flash before arrival)', explorerView.tree?.props?.style?.visibility, 'hidden')
 
-  // Verify self-updater card sits strictly below all feature modules / footer and directly above the two author badges
+  // Verify config backup/preset card sits above footer, and self-updater card sits strictly below footer and directly above the two author badges
   const rootKids = (settingsView.tree?.children || []).filter(Boolean)
+  const configCardIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-config-backup'] === 'true')
   const footerIdx = rootKids.findIndex(n => n?.props?.className === 'dsh-powertoys-settings-footer')
   const updaterIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-updater'] === 'true')
   const aboutIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-about'] === 'true')
+  check('settings renders config backup/preset card above footer', configCardIdx >= 0 && footerIdx === configCardIdx + 1, true)
   check('settings renders self-updater card directly above author badges', footerIdx >= 0 && updaterIdx === footerIdx + 1 && aboutIdx === updaterIdx + 1, true)
   check('self-updater exposes check & install buttons', Boolean(
     find(settingsView.tree, n => n.props?.['data-updater-action'] === 'check').length === 1

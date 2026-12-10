@@ -16,6 +16,7 @@ import {
   HEADER_BRIDGE_ID,
   HUB_OVERLAY_ID,
   RELOAD_ID,
+  REMINDERS_ID,
   TURNEND_ID,
   WATCHDOG_ID,
 } from './constants.js'
@@ -24,23 +25,107 @@ import { isFeatureEnabled, layoutPrefsStore } from './stores/config.js'
 import { openCommandHub } from './stores/hub-bridge.js'
 import { ExplorerButton } from './modules/explorer.js'
 import { ReloadButton } from './modules/reload.js'
-import { FindBar, FindButton, openFindBar, scope_onKeydown } from './modules/find.js'
+import { FindBar, FindButton, openFindBar, scope_onKeydown, scope_onWorkspaceSearchSync } from './modules/find.js'
 import { ExportMdButton } from './modules/export-md.js'
 import { PowerToysBadge } from './modules/duration.js'
 import { AlertRuntime } from './modules/alert.js'
 import { TurnEndComposerControls, TurnEndRuntime } from './modules/turn-end.js'
 import { WatchdogOverlay } from './modules/watchdog.js'
 import { SnippetsComposerButton } from './modules/snippets.js'
+import { RemindersRuntime } from './modules/reminders.js'
 import { CommandHubModal, HubComposerButton, SessionHeaderBridge, scope_onHubKeydown } from './modules/hub.js'
 import { LayoutFlightOverlay } from './modules/layout-flight.js'
 import { PowerToysSettings } from './settings.js'
 
 /**
+ * Show a short visible notice so a failed action is never silent.
+ * Pure DOM, no dependency on any host service (which may be the thing that
+ * failed). Falls back to the console when there is no document.
+ * @param message - text to show.
+ */
+function showPowertoysNotice(message) {
+  try {
+    if (typeof document === 'undefined' || !document.body) return
+    const el = document.createElement('div')
+    el.setAttribute('data-powertoys-notice', 'true')
+    el.setAttribute('role', 'alert')
+    el.textContent = `PowerToys：${String(message).slice(0, 300)}`
+    el.style.cssText = 'position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:2147483000;max-width:min(560px,86vw);padding:10px 16px;border-radius:10px;background:#3b1d1d;color:#ffd9d9;border:1px solid #a94442;font:13px/1.5 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35)'
+    document.body.appendChild(el)
+    setTimeout(() => { try { el.remove() } catch { /* gone */ } }, 6000)
+  } catch { /* never let the notice itself throw */ }
+}
+/**
  * @param ctx - client root context.
  */
 export function apply(ctx) {
   ensureStyle()
-  ctx.slots.inject('conversation.session.header.utilities', function* () {
+  // Optional child injection captures the live Cordis `sessions` service when
+  // available (matching `dsh-conversation-navigator`) without blocking plugin
+  // activation when running in minimal or mocked environments.
+  let injectedSessions = null
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['sessions'], scope => {
+        injectedSessions = scope.sessions ?? scope.get?.('sessions') ?? null
+        if (typeof scope.effect === 'function') {
+          scope.effect(() => () => { injectedSessions = null })
+        }
+      })
+    } catch { /* ignore */ }
+  }
+  const getSessionsService = () => injectedSessions ?? ctx.get?.('sessions') ?? null
+  /**
+   * Read a Cordis service without ever touching the context proxy's direct
+   * property access.
+   *
+   * `ctx.<service>` is a proxy trap that THROWS `cannot get property "x"
+   * without inject` when the fiber did not declare it in `inject`. Inside a
+   * React event handler that throw is swallowed by React and the button simply
+   * does nothing — the exact "跳转会话没有反应" symptom. `ctx.get()` reads the
+   * same store without that requirement and returns undefined instead.
+   *
+   * @param name - service name.
+   * @returns the service, or null when absent.
+   */
+  const getService = name => {
+    try {
+      const viaGet = ctx.get?.(name)
+      if (viaGet !== undefined && viaGet !== null) return viaGet
+    } catch {
+      // `ctx.get` itself is absent or refused; fall through to the guarded read.
+    }
+    // Last resort for hosts/stubs that expose the service as a plain property.
+    // The direct read is wrapped because on a real Cordis context it throws
+    // when the fiber did not declare `inject`.
+    try {
+      return ctx[name] ?? null
+    } catch {
+      return null
+    }
+  }
+  /**
+   * Inject a slot, isolating its failure.
+   *
+   * `engines.dsh` already blocks hosts older than 0.2.2 before this code runs,
+   * so this is not old-host tolerance. Slot names are UI contracts with no
+   * version bound: a *newer* host may rename or drop one, and an unrelated
+   * plugin bug can throw here too. Without isolation that aborts `apply` and
+   * the entire plugin UI disappears — including the settings page, which is
+   * exactly where the user would go to find out why. Losing one slot's buttons
+   * is acceptable; losing all of them is not.
+   *
+   * @param name - slot name.
+   * @param factory - generator/function yielding registrations.
+   */
+  const injectSlot = (name, factory) => {
+    try {
+      ctx.slots.inject(name, factory)
+    } catch (error) {
+      console.warn(`[powertoys] 插槽 ${name} 注入失败，该处按钮将不显示，其余功能继续：${String(error?.message ?? error)}`)
+    }
+  }
+  injectSlot('conversation.session.header.utilities', function* () {
     // A fresh id per entry adds a cell beside the shipped utilities rather
     // than replacing one. Ascending order puts explorer left of the badge.
     yield ctx.slots.register(
@@ -73,10 +158,118 @@ export function apply(ctx) {
   // Two overlay entries in ONE activation: `slots.inject` is a one-shot
   // activation per slot, so two separate calls would race for the same slot
   // instead of adding a second cell to it.
-  ctx.slots.inject('shell.overlay', function* () {
+  injectSlot('shell.overlay', function* () {
+    const openWorkspaceSession = sessionId => {
+      if (!sessionId) return { ok: false, reason: 'no-session-id' }
+      const ws = getService('uiWorkspace')
+      const opener = typeof ws?.openSession === 'function'
+        ? 'openSession'
+        : (typeof ws?.open === 'function' ? 'open' : null)
+      if (!opener) {
+        const reason = ws ? 'uiWorkspace 服务存在，但没有 openSession 方法（可能被其他插件替换或宿主版本变更）' : '未找到 uiWorkspace 服务（宿主未提供或尚未就绪）'
+        console.warn(`[powertoys] 跳转会话失败：${reason}`)
+        showPowertoysNotice(`无法跳转到该会话：${reason}`)
+        return { ok: false, reason }
+      }
+      try {
+        ws[opener](sessionId)
+        return { ok: true }
+      } catch (error) {
+        const reason = String(error?.message ?? error)
+        console.warn(`[powertoys] 跳转会话抛出异常：${reason}`)
+        showPowertoysNotice(`跳转会话失败：${reason}`)
+        return { ok: false, reason }
+      }
+    }
+    const resolveSessionTitle = sessionId => {
+      if (!sessionId) return ''
+      const sessionsSvc = getSessionsService()
+      const row = sessionsSvc?.list?.getSnapshot?.()?.byId?.[sessionId]
+      const title = typeof row?.title === 'string' ? row.title.trim() : ''
+      return title
+    }
+    const resolveSessionMeta = sessionId => {
+      if (!sessionId) return null
+      const sessionsSvc = getSessionsService()
+      const byId = sessionsSvc?.list?.getSnapshot?.()?.byId ?? null
+      const row = byId?.[sessionId] ?? null
+      const wsSvc = getService('workspaces')
+      const archivedList = wsSvc?.list?.getSnapshot?.()?.archivedSessionIds
+      const archived = Array.isArray(archivedList) && archivedList.includes(sessionId)
+      return {
+        exists: byId === null ? true : row !== null,
+        title: typeof row?.title === 'string' ? row.title.trim() : '',
+        archived,
+      }
+    }
+    const unarchiveAndOpenSession = async (sessionId, isArchived) => {
+      if (!sessionId) return
+      if (isArchived) {
+        const wsSvc = getService('workspaces')
+        if (typeof wsSvc?.unarchiveSession === 'function') {
+          try {
+            await wsSvc.unarchiveSession(sessionId)
+          } catch { /* ignore */ }
+        }
+      }
+      openWorkspaceSession(sessionId)
+    }
+
+    const loadSessionHistory = async (sessionId, opts = {}) => {
+      if (!sessionId) return { ok: false, hasMore: false, reason: 'no-session-id' }
+      const mode = typeof opts === 'number' ? 'through' : (opts?.mode || 'older')
+      const targetSeq = typeof opts === 'number' ? opts : opts?.seq
+      const sessionsSvc = getSessionsService()
+      if (typeof sessionsSvc?.binding !== 'function') {
+        return { ok: false, hasMore: false, reason: 'no-sessions' }
+      }
+      let liveSession = null
+      for (let i = 0; i < 32; i += 1) {
+        const binding = sessionsSvc.binding(sessionId)
+        if (binding?.session) {
+          liveSession = binding.session
+          break
+        }
+        await new Promise(r => setTimeout(r, 90))
+      }
+      if (!liveSession) return { ok: false, hasMore: false, reason: 'binding-timeout' }
+
+      // Wait briefly if initial session snapshot is still loading
+      for (let w = 0; w < 22; w += 1) {
+        const snap = liveSession.getSnapshot?.()
+        if (!snap || snap.loading !== true) break
+        await new Promise(r => setTimeout(r, 100))
+      }
+
+      if (mode === 'through' && Number.isFinite(targetSeq) && typeof liveSession.loadThrough === 'function') {
+        try {
+          await liveSession.loadThrough(targetSeq)
+          const snap = liveSession.getSnapshot?.()
+          return { ok: true, method: 'loadThrough', hasMore: snap ? snap.hasMore !== false : true }
+        } catch {
+          // Fall through to loadOlder below
+        }
+      }
+      if (typeof liveSession.loadOlder === 'function') {
+        const beforeSnap = liveSession.getSnapshot?.()
+        if (beforeSnap && beforeSnap.hasMore === false) {
+          return { ok: true, method: 'loadOlder', hasMore: false }
+        }
+        await liveSession.loadOlder()
+        const afterSnap = liveSession.getSnapshot?.()
+        return { ok: true, method: 'loadOlder', hasMore: afterSnap ? afterSnap.hasMore !== false : true }
+      }
+      return { ok: false, hasMore: false, reason: 'no-loader' }
+    }
+
+    const FindBarBound = () => FindBar({
+      openSession: unarchiveAndOpenSession,
+      getSessionMeta: resolveSessionMeta,
+      loadSessionHistory,
+    })
     yield ctx.slots.register(
       { name: 'shell.overlay', id: FIND_BAR_ID },
-      FindBar,
+      FindBarBound,
     )
     // Renders nothing; its job is to keep the alert timer alive frame-wide
     // rather than inside one session view.
@@ -90,13 +283,10 @@ export function apply(ctx) {
       { name: 'shell.overlay', id: TURNEND_ID },
       TurnEndRuntime,
     )
+
     // Read-only Watchdog alert stack for reasoning loops and tool stalls.
     const WatchdogBound = () => WatchdogOverlay({
-      openSession: sessionId => {
-        if (typeof ctx.uiWorkspace?.openSession === 'function') {
-          ctx.uiWorkspace.openSession(sessionId)
-        }
-      },
+      openSession: openWorkspaceSession,
     })
     yield ctx.slots.register(
       { name: 'shell.overlay', id: WATCHDOG_ID },
@@ -112,11 +302,21 @@ export function apply(ctx) {
       { name: 'shell.overlay', id: FLIGHT_OVERLAY_ID },
       LayoutFlightOverlay,
     )
+    // Background completion native toast + customizable taskbar / favicon badge runtime.
+    const RemindersBound = slotProps => RemindersRuntime({
+      ...slotProps,
+      openSession: openWorkspaceSession,
+      getSessionTitle: resolveSessionTitle,
+    })
+    yield ctx.slots.register(
+      { name: 'shell.overlay', id: REMINDERS_ID },
+      RemindersBound,
+    )
   })
 
   // One activation yielding all composer-bar cells (order keeps TurnEnd, Snippets,
   // and the Hub Box button neatly aligned; in Hub Mode only HubComposerButton renders).
-  ctx.slots.inject('conversation.input.right', function* () {
+  injectSlot('conversation.input.right', function* () {
     yield ctx.slots.register(
       { name: 'conversation.input.right', id: COMPOSER_TURNEND_ID, order: 50 },
       TurnEndComposerControls,
@@ -131,7 +331,7 @@ export function apply(ctx) {
     )
   })
 
-  ctx.slots.inject('settings.section', () => ctx.slots.register(
+  injectSlot('settings.section', () => ctx.slots.register(
     { name: 'settings.section', id: 'powertoys', order: 88, label: () => 'DSH PowerToys' },
     PowerToysSettings,
   ))
@@ -200,7 +400,8 @@ export function apply(ctx) {
     }
   })
 
-  // Belt and braces: document-level listeners for Find and Command Hub.
+  // Belt and braces: document-level listeners for Find, Workspace Search Sync, and Command Hub.
   scope_onKeydown(ctx)
+  scope_onWorkspaceSearchSync(ctx)
   scope_onHubKeydown(ctx)
 }

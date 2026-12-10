@@ -18,6 +18,7 @@ export const HEADER_BRIDGE_ID = 'powertoys:header-bridge'
 export const WATCHDOG_ID = 'powertoys:watchdog'
 export const HUB_OVERLAY_ID = 'powertoys:hub'
 export const FLIGHT_OVERLAY_ID = 'powertoys:flight'
+export const REMINDERS_ID = 'powertoys:reminders'
 export const STYLE_ID = 'dsh-powertoys-style'
 export const PANEL_ID = 'dsh-powertoys-panel'
 export const FIND_OPEN_EVENT = 'dsh-powertoys:find-open'
@@ -33,6 +34,8 @@ export const WATCHDOG_PREFS_KEY = 'dsh-powertoys:watchdog'
 export const LAYOUT_PREFS_KEY = 'dsh-powertoys:layout'
 export const SNIPPETS_KEY = 'dsh-powertoys:snippets'
 export const BOOKMARKS_KEY = 'dsh-powertoys:bookmarks'
+export const REMINDERS_PREFS_KEY = 'dsh-powertoys:reminders'
+export const CONFIG_SCHEMA_VERSION = 1
 export const AUDIO_DB = 'dsh-powertoys-audio'
 export const AUDIO_STORE = 'clips'
 export const CUSTOM_CLIP = 'custom'
@@ -67,14 +70,14 @@ export const MODULES = [
     id: 'find',
     slotId: FIND_ID,
     title: '会话内查找',
-    description: '在当前会话中搜索、高亮并跳转匹配项，支持大纲导航（跳提问 / 跳报错）与 Ctrl/Cmd+Shift+F。',
+    description: '在当前会话中搜索、高亮并跳转匹配项，支持大纲导航（跳提问 / 跳报错 / 书签）、原生工作区搜索跳转联动高亮与 Ctrl/Cmd+Shift+F。',
     defaultEnabled: true,
   },
   {
     id: 'exportMd',
     slotId: EXPORT_MD_ID,
-    title: '一键导出 Markdown',
-    description: '在会话顶部添加下载图标，弹出液态玻璃菜单勾选导出项，一键下载或复制纯净 .md 对话记录。',
+    title: '一键导出会话（MD / HTML / JSON）',
+    description: '在会话顶部添加下载图标，支持导出纯净 Markdown、独立可打印网页 HTML 或结构化 JSON，并可按对话轮次范围切片导出。',
     defaultEnabled: true,
   },
   {
@@ -117,6 +120,13 @@ export const MODULES = [
     slotId: HUB_OVERLAY_ID,
     title: '命令总控面板',
     description: '快捷键（Ctrl/Cmd+Alt+Shift+P）随时模糊检索并执行全部 PowerToys 功能；开启顶部「总控收纳」时作为全界面唯一纸盒入口。',
+    defaultEnabled: true,
+  },
+  {
+    id: 'reminders',
+    slotId: REMINDERS_ID,
+    title: '后台提醒与任务栏圆点',
+    description: '后台会话完成或等待确认时，支持在 Windows 任务栏图标 / 网页标签页叠加可自定义颜色与大小的提醒圆点，并可选弹原生系统通知。',
     defaultEnabled: true,
   },
 ]

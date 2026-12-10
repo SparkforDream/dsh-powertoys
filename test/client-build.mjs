@@ -50,7 +50,7 @@ assert.equal(span(65_000), '1m05s')
 assert.equal(precise(3_661_000), '1:01:01')
 assert.deepEqual(
   MODULES.map(m => m.id),
-  ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette'],
+  ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette', 'reminders'],
 )
 assert.equal(sanitizeFeatures({ find: false, bogus: true }).find, false)
 assert.equal(sanitizeFeatures({ find: false, bogus: true }).turnEnd, true)

@@ -5,6 +5,7 @@
 import { useEffect, useState } from '../react.js'
 import {
   BOOKMARKS_KEY,
+  CONFIG_SCHEMA_VERSION,
   DEFAULT_FEATURES,
   EXPORT_PREFS_KEY,
   FEATURES_KEY,
@@ -13,6 +14,7 @@ import {
   LEGACY_FEATURES_KEY,
   LEGACY_NOTIFY_KEY,
   NOTIFY_KEY,
+  REMINDERS_PREFS_KEY,
   SNIPPETS_KEY,
   WATCHDOG_PREFS_KEY,
   readStorageJson,
@@ -186,10 +188,21 @@ function createConfigStores() {
   return { featureStore, notifyStore }
 }
 
+export const EXPORT_FORMAT_OPTIONS = [
+  { id: 'md', label: 'Markdown (.md)' },
+  { id: 'html', label: '排版网页 (.html)' },
+  { id: 'json', label: '结构化 (.json)' },
+]
+
 export const DEFAULT_EXPORT_PREFS = {
   includeThinking: false,
   includeTools: false,
   includeStats: true,
+  format: 'md',
+  rangeMode: 'all',
+  lastTurns: 5,
+  fromTurn: 1,
+  toTurn: 10,
 }
 
 export function sanitizeExportPrefs(raw) {
@@ -198,17 +211,65 @@ export function sanitizeExportPrefs(raw) {
   if (typeof raw.includeThinking === 'boolean') out.includeThinking = raw.includeThinking
   if (typeof raw.includeTools === 'boolean') out.includeTools = raw.includeTools
   if (typeof raw.includeStats === 'boolean') out.includeStats = raw.includeStats
+  if (raw.format === 'md' || raw.format === 'html' || raw.format === 'json') out.format = raw.format
+  if (raw.rangeMode === 'all' || raw.rangeMode === 'last' || raw.rangeMode === 'custom') out.rangeMode = raw.rangeMode
+  if (Number.isFinite(raw.lastTurns)) out.lastTurns = Math.min(200, Math.max(1, Math.round(raw.lastTurns)))
+  if (Number.isFinite(raw.fromTurn)) out.fromTurn = Math.min(999, Math.max(1, Math.round(raw.fromTurn)))
+  if (Number.isFinite(raw.toTurn)) out.toTurn = Math.min(999, Math.max(1, Math.round(raw.toTurn)))
   return out
 }
 
 export const DEFAULT_FIND_PREFS = {
   outlineEnabled: true,
+  workspaceSync: true,
 }
 
 export function sanitizeFindPrefs(raw) {
   const out = { ...DEFAULT_FIND_PREFS }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
   if (typeof raw.outlineEnabled === 'boolean') out.outlineEnabled = raw.outlineEnabled
+  if (typeof raw.workspaceSync === 'boolean') out.workspaceSync = raw.workspaceSync
+  return out
+}
+
+export const BADGE_COLOR_PRESETS = [
+  { id: '#22c55e', label: '翡翠绿' },
+  { id: '#ef4444', label: '珊瑚红' },
+  { id: '#f59e0b', label: '琥珀橙' },
+  { id: '#3b82f6', label: '天青蓝' },
+  { id: '#ec4899', label: '澄闪粉' },
+]
+
+export const BADGE_SIZE_OPTIONS = [
+  { id: 'sm', label: '小' },
+  { id: 'md', label: '中（默认）' },
+  { id: 'lg', label: '大' },
+]
+
+export const DEFAULT_REMINDERS_PREFS = {
+  systemNotifyEnabled: false,
+  systemNotifyOnlyHidden: true,
+  badgeEnabled: true,
+  badgeColor: '#22c55e',
+  badgeSize: 'md',
+  badgeAutoClearOnFocus: true,
+}
+
+const BADGE_HEX_RE = /^#[0-9a-fA-F]{6}$/
+
+export function sanitizeRemindersPrefs(raw) {
+  const out = { ...DEFAULT_REMINDERS_PREFS }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  if (typeof raw.systemNotifyEnabled === 'boolean') out.systemNotifyEnabled = raw.systemNotifyEnabled
+  if (typeof raw.systemNotifyOnlyHidden === 'boolean') out.systemNotifyOnlyHidden = raw.systemNotifyOnlyHidden
+  if (typeof raw.badgeEnabled === 'boolean') out.badgeEnabled = raw.badgeEnabled
+  if (typeof raw.badgeColor === 'string' && BADGE_HEX_RE.test(raw.badgeColor.trim())) {
+    out.badgeColor = raw.badgeColor.trim().toLowerCase()
+  }
+  if (raw.badgeSize === 'sm' || raw.badgeSize === 'md' || raw.badgeSize === 'lg') {
+    out.badgeSize = raw.badgeSize
+  }
+  if (typeof raw.badgeAutoClearOnFocus === 'boolean') out.badgeAutoClearOnFocus = raw.badgeAutoClearOnFocus
   return out
 }
 
@@ -369,6 +430,11 @@ export const layoutPrefsStore = createSimplePersistedStore(
   LAYOUT_PREFS_KEY,
   DEFAULT_LAYOUT_PREFS,
   sanitizeLayoutPrefs,
+)
+export const remindersPrefsStore = createSimplePersistedStore(
+  REMINDERS_PREFS_KEY,
+  DEFAULT_REMINDERS_PREFS,
+  sanitizeRemindersPrefs,
 )
 
 function createArrayPersistedStore(key, defaultFactory, sanitize) {
@@ -532,6 +598,166 @@ export function useBookmarks() {
   return snapshot.value
 }
 
+/** Subscribe a component to background notification & taskbar badge preferences. */
+export function useRemindersPrefs() {
+  const [snapshot, setSnapshot] = useState(() => remindersPrefsStore.getSnapshot())
+  useEffect(() => remindersPrefsStore.subscribe(() => setSnapshot(remindersPrefsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+/**
+ * Built-in one-click configuration presets.
+ */
+export const CONFIG_PRESETS = [
+  {
+    id: 'standard',
+    title: '标准全开',
+    description: '平铺工具栏 + 全部核心模块开启 + 任务栏翡翠绿圆点。',
+    apply() {
+      featureStore.reset({ syncNotify: false })
+      layoutPrefsStore.set({ hubMode: false })
+      watchdogPrefsStore.set({ sensitivity: 'standard' })
+      remindersPrefsStore.set({
+        badgeEnabled: true,
+        badgeColor: '#22c55e',
+        badgeSize: 'md',
+        systemNotifyEnabled: false,
+      })
+    },
+  },
+  {
+    id: 'focus-hub',
+    title: '极简纸盒专注',
+    description: '开启「总控收纳」清空顶栏按钮，仅留输入框右侧一枚纸盒总控台。',
+    apply() {
+      featureStore.reset({ syncNotify: false })
+      layoutPrefsStore.set({ hubMode: true })
+      remindersPrefsStore.set({ badgeEnabled: true })
+    },
+  },
+  {
+    id: 'unattended',
+    title: '无人值守守护',
+    description: '看门狗切敏感模式 + 开启后台原生系统通知与大号珊瑚红任务栏圆点。',
+    apply() {
+      featureStore.reset({ syncNotify: false })
+      watchdogPrefsStore.set({
+        sensitivity: 'sensitive',
+        ringOnCritical: true,
+        ringOnWarning: true,
+        desktopNotify: true,
+      })
+      remindersPrefsStore.set({
+        systemNotifyEnabled: true,
+        systemNotifyOnlyHidden: true,
+        badgeEnabled: true,
+        badgeColor: '#ef4444',
+        badgeSize: 'lg',
+      })
+    },
+  },
+]
+
+export function applyConfigPreset(presetId) {
+  const preset = CONFIG_PRESETS.find(item => item.id === presetId)
+  if (!preset) return false
+  preset.apply()
+  return true
+}
+
+/**
+ * Export all persisted PowerToys preferences as a versioned JSON document.
+ */
+export function exportAllConfig(now = Date.now()) {
+  return {
+    plugin: 'dsh-powertoys',
+    schemaVersion: CONFIG_SCHEMA_VERSION,
+    exportedAt: new Date(now).toISOString(),
+    data: {
+      features: { ...featureStore.getSnapshot().value },
+      notify: { ...notifyStore.getSnapshot().value },
+      exportPrefs: { ...exportPrefsStore.getSnapshot().value },
+      findPrefs: { ...findPrefsStore.getSnapshot().value },
+      watchdogPrefs: { ...watchdogPrefsStore.getSnapshot().value },
+      layoutPrefs: { ...layoutPrefsStore.getSnapshot().value },
+      remindersPrefs: { ...remindersPrefsStore.getSnapshot().value },
+      snippets: snippetsStore.getSnapshot().value.map(item => ({ ...item })),
+      bookmarks: [...bookmarksStore.getSnapshot().value],
+    },
+  }
+}
+
+/**
+ * Validate and import a versioned PowerToys configuration JSON payload.
+ * Accepts either a parsed object or a JSON string.
+ */
+export function importAllConfig(rawInput) {
+  let parsed = rawInput
+  if (typeof rawInput === 'string') {
+    try {
+      parsed = JSON.parse(rawInput)
+    } catch {
+      return { ok: false, importedKeys: [], error: 'JSON 格式无效，无法解析配置文件' }
+    }
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, importedKeys: [], error: '配置文件根节点必须是 JSON 对象' }
+  }
+  if (parsed.plugin !== undefined && parsed.plugin !== 'dsh-powertoys') {
+    return { ok: false, importedKeys: [], error: `不支持的插件配置来源：${String(parsed.plugin)}` }
+  }
+  const version = parsed.schemaVersion === undefined ? 1 : Number(parsed.schemaVersion)
+  if (!Number.isInteger(version) || version < 1 || version > CONFIG_SCHEMA_VERSION) {
+    return { ok: false, importedKeys: [], error: `不支持的配置版本：v${String(parsed.schemaVersion)}` }
+  }
+  const data = parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+    ? parsed.data
+    : parsed
+
+  const importedKeys = []
+  if (data.features && typeof data.features === 'object' && !Array.isArray(data.features)) {
+    featureStore.set(data.features, { syncNotify: false })
+    importedKeys.push('features')
+  }
+  if (data.notify && typeof data.notify === 'object' && !Array.isArray(data.notify)) {
+    notifyStore.set(data.notify, { syncFeatures: false })
+    importedKeys.push('notify')
+  }
+  if (data.exportPrefs && typeof data.exportPrefs === 'object' && !Array.isArray(data.exportPrefs)) {
+    exportPrefsStore.set(data.exportPrefs)
+    importedKeys.push('exportPrefs')
+  }
+  if (data.findPrefs && typeof data.findPrefs === 'object' && !Array.isArray(data.findPrefs)) {
+    findPrefsStore.set(data.findPrefs)
+    importedKeys.push('findPrefs')
+  }
+  if (data.watchdogPrefs && typeof data.watchdogPrefs === 'object' && !Array.isArray(data.watchdogPrefs)) {
+    watchdogPrefsStore.set(data.watchdogPrefs)
+    importedKeys.push('watchdogPrefs')
+  }
+  if (data.layoutPrefs && typeof data.layoutPrefs === 'object' && !Array.isArray(data.layoutPrefs)) {
+    layoutPrefsStore.set(data.layoutPrefs)
+    importedKeys.push('layoutPrefs')
+  }
+  if (data.remindersPrefs && typeof data.remindersPrefs === 'object' && !Array.isArray(data.remindersPrefs)) {
+    remindersPrefsStore.set(data.remindersPrefs)
+    importedKeys.push('remindersPrefs')
+  }
+  if (Array.isArray(data.snippets)) {
+    rawSnippetsStore.replace(data.snippets)
+    importedKeys.push('snippets')
+  }
+  if (Array.isArray(data.bookmarks)) {
+    rawBookmarksStore.replace(data.bookmarks)
+    importedKeys.push('bookmarks')
+  }
+
+  if (importedKeys.length === 0) {
+    return { ok: false, importedKeys: [], error: '未在文件中找到任何可导入的配置项' }
+  }
+  return { ok: true, importedKeys, error: '' }
+}
+
 export function resetAllConfig() {
   featureStore.reset({ syncNotify: false })
   notifyStore.reset({ syncFeatures: false })
@@ -539,6 +765,7 @@ export function resetAllConfig() {
   findPrefsStore.reset()
   watchdogPrefsStore.reset()
   layoutPrefsStore.reset()
+  remindersPrefsStore.reset()
   snippetsStore.reset()
   bookmarksStore.reset()
   // One-shot intents are not persisted, but "恢复默认" must also drop an

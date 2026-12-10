@@ -2,6 +2,80 @@
 
 本文件记录 `dsh-powertoys` 各版本的功能新增、修复与行为变更。
 
+## [v0.9.0] - 2026-12-08 · 工作区搜索联动高亮、任务栏提醒圆点、多格式导出、配置预设与环境诊断
+
+围绕「后台不漏看、跨会话秒定位、多格式带走、配置一键迁」四个高频场景完成 `v1.0.0` 前最后一块基础设施拼图，并搭好统一内部通知事件总线。
+
+### ✨ 新增与体验升级
+- **搜索框内建「跨会话」全文搜索（含三级上下文展开 + 一次点击翻载定位）与原生搜索联动（升级 `find` 模块）**：
+  - 在现有液态玻璃查找栏内新增「**跨会话**」切换标签（零新增丑弹窗，合并 DSH 原生 `sessionQuery` 与多帧 `.jsonl.zstd` mtime 缓存冷扫描）：重启后未打开的冷会话、标题不含关键词或已归档会话均可秒搜正文，并自动过滤子代理与对摘录内敏感密钥脱敏；
+  - 单会话命中多处时支持点击 **`▸ N 处`** 展开**三级上下文子列表**（逐条展示轮次、提问/回复角色与前后文高亮摘录）；点击会话或任意具体命中项即可自动恢复归档、连续翻载未加载的历史记录，并精准锚定居中高亮与呼吸闪光；
+  - 同步保留左侧原生工作区搜索框点击联动定位高亮（可在设置页独立开关）。
+- **后台提醒与可自定义任务栏圆点（新增 `reminders` 模块）**：
+  - **Windows 桌面端任务栏图标叠加圆点**：新增鉴权路由 `/powertoys/badge`，基于无黑框 GUI 子系统助手调用 Win32 `ITaskbarList3::SetOverlayIcon`，后台会话完成或等待确认时在任务栏图标叠绘高清抗锯齿圆点；支持自由选择颜色（5 枚预设 + 取色器）与三档尺寸（小 / 中 / 大），切回窗口自动消点；
+  - **网页端动态 Favicon 圆点**：非 Windows 桌面端自动降级为 Canvas 动态重绘标签页图标圆点 + 标题前缀；
+  - **系统原生通知（按需开启）**：复用标准系统通知 API，任务完成或等待确认时在系统右下角弹窗并支持点击直达对应会话；支持切换「仅后台/失焦弹窗」或「总是弹窗」，并在设置页提供「测试圆点 / 清除圆点 / 测试通知」即时调试按钮。
+- **导出增强：HTML / JSON 与按轮次范围切片（升级 `exportMd`）**：
+  - 导出弹窗新增格式分段切换：**Markdown (`.md`)**、**单文件可打印排版网页 (`.html`)**、**结构化数据 (`.json`，Schema v1)**；
+  - 新增**轮次范围切片**：支持「全部轮次」「最近 N 轮」「指定起止轮次（第 X～Y 轮）」；命令总控台同步新增导出 HTML / JSON 与清除圆点动作。
+- **版本化配置导入导出与 3 套一键预设（设置页）**：
+  - 新增 `Schema v1` 全量配置 JSON 导出与安全导入恢复（带严格版本与字段校验），并内置「标准全开」「极简纸盒专注」「无人值守守护」3 枚场景预设；
+  - 设置页底部布局锁死不变：「插件更新」卡片依然固定在所有模块与复位条下方、作者徽标正上方。
+- **环境诊断卡片（设置页）与 `/powertoys/diagnostics` 路由**：
+  - 实测本机 `wscript.exe`（含真实 JScript 探针）、`csc.exe`、`powershell.exe`、`shutdown.exe` 与 Node `zstd` 是否可用，一键复制完整 JSON 报告；
+  - 这样别人机器上的问题只需一段粘贴即可定位，不必远程复现。
+
+### 🛡️ 修复
+
+- **重启/关闭在安全软件（如火绒）环境下的静默失败**：环境探针新增 WMI 启动子进程链路检测（wscript → `Win32_Process.Create` → wscript）。链路被拦截时路由返回 409 `wmi-spawn-blocked` 并给出具体原因与放行建议，不再假装成功。
+- **跳转会话失败不再静默**：`uiWorkspace` 缺失、被替换或没有 `openSession` 时，会弹出可见提示并写控制台警告；`openSession` 不存在时回退 `open`；调用抛错同样提示。看门狗提醒按钮、系统通知点击、完成/待确认通知共用同一入口。
+- **重启后任务栏图标（尽力缓解，未在多机验证）**：重启时优先通过任务栏固定的、指向 DSH 的快捷方式启动，让新窗口沿用固定图标的身份；找不到快捷方式时回退为直接启动 exe。
+- **重启/关闭 DSH 的静默失败**：`spawnChecked` 原先只等 `spawn` 事件或 120 ms 超时就当作成功，从不看退出码。`wscript.exe` 在 Windows 脚本宿主被组策略禁用、被安全软件拦截或 `.js` 关联被改走时，仍会正常启动并瞬间退出，于是路由返回 200、前端等满 10 秒才提示「未检测到窗口自动重启」。现在改为监听 `exit`/`close`：非零退出码直接 500 并带出退出码，辅助进程存活超过窗口期才视为成功。
+- **「跳转该会话」无反应**：`ctx.uiWorkspace` 是 Cordis `Service`，跨 fiber 直接读属性会抛 `cannot get property "uiWorkspace" without inject`，异常被 React 事件处理吞掉，按钮表现为完全无反应。客户端新增 `getService()`：优先 `ctx.get(name)`，回退到带 try/catch 的直接读取，绝不让异常逃逸到事件处理器。
+- **思考看门狗把正常 shell 探索误判为空转**：工具签名原先只取参数前 400 字符，而多步 shell 脚本的开头样板往往相同、差异在后面。实测一个真实会话的 487,080 次调用中，61,796 对「相同签名」里有 27,617 对参数实际不同，`pwsh` 因此被反复误报「以相同参数连续调用」。现在改为对完整参数取哈希。
+- **看门狗把并行扇出误判为循环**：同一条消息里并发发出的多个工具调用共享一个 `step`，属于一次决策而非重复。实测该会话 339 个 step 全部包含多个调用。现在只有「签名相同且 step 不同」才计入重复，交替乒乓检测也先折叠同 step 的兄弟调用。
+- **导出会话时静默截断**：长会话读取事件超出已加载窗口会抛错，原实现 `break` 后把半截日志当作完整内容导出，用户无从察觉。现在返回 `truncated` 标记，下载响应带 `x-powertoys-export-truncated` 头，界面状态栏注明在第几个事件处中断。
+- **后台提醒可能卡住 20 秒**：任务栏圆点的 C# 助手编译失败后没有缓存，每次圆点更新都会重新调用 `csc.exe` 并等待最长 20 秒。现在失败结果缓存 10 分钟，期间直接返回失败原因。
+- **命令总控台丢失失败原因**：总控收纳模式下顶栏菜单被隐藏，总控台是唯一的重启/关闭入口，但它原先只显示「操作失败（HTTP 500）」，不读宿主返回的具体说明。现在优先显示宿主给的 `message`。
+- **看门狗断线后永久静默**：SSE 连接建立后再断开（宿主重启、代理空闲超时）时，客户端不会回落到轮询，报警就此停止且无任何提示。现在 `onerror` 会关闭连接并启动 4 秒轮询。
+- **睡眠/关机请求可能永不返回**：`runCommand` 原先只监听 `error`/`exit`，进程挂住时 Promise 永不结算，HTTP 请求一直挂着。现在补 15 秒超时。
+
+### 🧩 兼容性与健壮性
+
+- **脚本宿主不可用时提前拒绝**：`/powertoys/lifecycle` 在执行前先跑一次真实的 JScript 探针（脚本必须写出 flag 文件才算通过），不可用直接回 409 `script-host-unavailable` 并说明具体原因，不再写入临时脚本、不再启动任何进程。
+- **任务栏圆点误判不可用**：`csc.exe` 原先写死 `Framework64` 路径，只装了 32 位 .NET Framework 4 的机器会被判定为不支持。现在两个架构依次探测。
+- **单个功能失败不再拖垮整个插件**：原先任意一条宿主路由注册失败、任意一个 UI 插槽注入失败，都会中断插件加载——后者连设置页一起消失，用户无从排查。现在 8 条路由与 4 处插槽各自隔离，失败只损失对应功能并在控制台说明。
+- **睡眠/关机能力如实报告**：原先在 Windows 上无条件声明可用，从不检查 `powershell.exe` / `shutdown.exe` 是否存在；现在按实际探测结果返回，缺失时给出具体原因而不是点了没反应。相关命令也改为解析 System32 绝对路径，不再依赖 `PATH`。
+- **会话日志文件名不再写死**：原先固定匹配 `session.v4.jsonl.zstd`，且用 `find()` 取数组第一个、不保证是最新那个（本机实测存在 v3/v4 并存的目录）。现在按扩展名筛选并取 mtime 最新者，未来版本号变化自动生效。
+- **查找与大纲失配时给出提示**：`[data-chat-flow]` 是宿主 DOM 约定，失配时原逻辑退回全页搜索，用户会看到错位结果或「0 匹配」却不知原因。现在计数区标注「· 全页」，大纲空态提示当前 DSH 版本可能已更改该结构。
+- **跨会话搜索降级可见**：运行时不支持 zstd 解压时，未打开的历史会话不参与检索，原先界面无任何提示。现在会说明「仅搜索已打开的会话」。
+- **兼容性说明**：本插件全部代码路径都不依赖 PowerShell 7——重启/关闭走 `wscript.exe` + WMI，睡眠走系统自带的 Windows PowerShell 5.1，关机/休眠走 `shutdown.exe`。真正影响可用性的是 Windows 脚本宿主是否启用、.NET Framework 4 是否存在、以及安全软件是否拦截这些系统组件，现在这些都由环境诊断直接说明。
+
+<details>
+<summary>🔧 面向开发者：架构与接口变更</summary>
+
+- 新增 `lib/host/taskbar-badge.js`（`/powertoys/badge` 鉴权路由，按需编译并缓存零黑框 `/target:winexe` 助手，支持 `DSH_POWERTOYS_NO_BADGE=1` 测试开关）。
+- 升级 `lib/host/export-md.js`：新增 `sliceBlocksByTurnRange`、`renderSessionHtml`、`renderSessionJson`、`renderSessionExport`，路由新增 `exportFormat=md|html|json` 与 `from`/`to`/`last` 参数，100% 向后兼容旧请求。
+- 新增 `src/client/stores/notify-bus.js`（统一内部通知事件总线，为 `v1.0.0` 手机远程推送预留标准订阅入口）与 `src/client/modules/reminders.js`（`RemindersRuntime`、`applyFaviconBadge`、`syncHostTaskbarBadge`、`sendNativeNotification`）。
+- `src/client/stores/config.js` 新增 `remindersPrefsStore`、`CONFIG_PRESETS`、`applyConfigPreset`、`exportAllConfig` 与 `importAllConfig`。
+- 新增 `lib/host/capabilities.js`：`probeWsh`（真实 JScript 探针 + flag 文件校验，区分成功/未执行/超时）、四个系统组件路径解析器（均返回绝对路径或 `null`，不抛异常）、`detectEnvironmentCapabilities` 汇总报告，以及 `GET /powertoys/diagnostics` 鉴权路由（`?refresh=1` 绕过探针缓存，非 GET 返回 405）。
+- `lib/host/lifecycle.js`：`spawnChecked` 改为监听 `exit`/`close`（非零退出码返回 500 `helper-exit-failed`），路由前置 `probeWsh` 探针（不可用返回 409 `script-host-unavailable`）；探针可经 `options.probeWsh` 注入以便离线测试。
+- `lib/host/taskbar-badge.js`：`CSC_CANDIDATES` 双架构探测（`Framework64` → `Framework`），显式 `cscPath` 仍然优先。
+- `src/client/index.js` 新增 `getService(name)`：先 `ctx.get(name)`，再以 try/catch 兜底直接读属性，避免未 `inject` 的服务访问在事件处理器中抛异常。
+- `lib/index.js` 新增 `registerIsolated(label, register, ctx)`：8 条宿主路由全部经其包裹，单条注册失败只 `console.warn` 并返回 false，不再中断 `apply`。`src/client/index.js` 对应新增 `injectSlot(name, factory)` 包裹 4 处插槽注入。
+- `lib/host/search.js` 新增 `pickSessionLogFile(files, dirPath, statImpl)`：按 `.jsonl.zstd` / `.jsonl` / `.jsonl.zst` 后缀筛选并取 mtime 最新者，同 mtime 时非 `_` 前缀优先；替换两处写死 `session.v4.jsonl.zstd` 的 `files.find()`。`searchAllSessions` 返回体新增 `coldSearchSupported`。
+- `lib/host/watchdog-detector.js`：`buildToolSignature` 改为 `name::FNV-1a-64(完整参数)`（内联零依赖 `hashString`，替代 400 字符截断）；新增 `isCrossStepRepeat`（签名相同且 `step` 不同才算重复）与 `crossStepSequence`（`detectToolPingPong` 前折叠同 step 兄弟调用）。
+- `lib/host/watchdog.js`：`toolHistory` 条目新增 `turn` / `step` 字段供跨步判定。
+- `lib/host/shutdown.js`：`runCommand` 增加 15 秒超时与 `settled` 去重；`detectPowerCapabilities` 改用 `resolvePowershellExe` / `resolveShutdownExe` 实测（`'x' in options` 判断，避免显式 `null` 被 `??` 吞掉）；`powerCommandFor` / `cancelShutdown` 改用 System32 绝对路径。
+- `lib/host/export-md.js`：抽出 `collectSessionEvents(session)` 返回 `{ events, truncated, reason }`，`readSessionEvents` 保持旧签名；导出路由新增 `truncated` / `truncatedReason` 字段与 `x-powertoys-export-truncated` 响应头。
+- `lib/host/taskbar-badge.js`：`ensureBadgeHelperExe` 增加 10 分钟 TTL 的编译失败缓存。
+- `src/client/modules/find.js`：新增 `scopeFallback`（搜索兜底）与 `outlineScopeFallback`（大纲兜底，与 `outlineItems` 合并为单次 DOM 扫描 `outlineScan`）。
+- `src/client/modules/watchdog.js`：SSE `onerror` 降级为 4 秒轮询。
+- `src/client/modules/export-md.js`：导出完成状态显示截断位置。
+- `scripts/build-client.mjs` 打包清单扩展至 25 个 ESM 模块；新增 `test/v090-features.mjs` 与 `test/capabilities.mjs`（共 13 套测试套件，含严格 React Rules of Hooks #310 校验）。
+
+</details>
+
 ## [v0.8.0] - 2026-12-08 · 纸盒总控台、快捷提示词库与长会话书签
 
 新增可选的「总控收纳」极简布局与居中液态玻璃命令总控台，并补上常用提示词库与长会话星标书签；默认仍保持原有平铺排布，老版本升级零打扰。

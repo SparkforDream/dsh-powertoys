@@ -7,23 +7,34 @@ import { MODULES, hostRouteUrl } from './constants.js'
 import { BilibiliIcon, GitHubIcon } from './icons.js'
 import { clipDel, clipGet, clipPut, playAlert } from './audio.js'
 import {
+  BADGE_COLOR_PRESETS,
+  BADGE_SIZE_OPTIONS,
   BUILTIN_SOUNDS,
+  CONFIG_PRESETS,
+  EXPORT_FORMAT_OPTIONS,
   WATCHDOG_SENSITIVITY_OPTIONS,
+  applyConfigPreset,
+  exportAllConfig,
   exportPrefsStore,
   featureStore,
   findPrefsStore,
+  importAllConfig,
   notifyStore,
+  remindersPrefsStore,
   resetAllConfig,
   snippetsStore,
   useExportPrefs,
   useFeatures,
   useFindPrefs,
   useNotifyConfig,
+  useRemindersPrefs,
   useSnippets,
   useWatchdogPrefs,
   watchdogPrefsStore,
 } from './stores/config.js'
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from './stores/turn-end.js'
+import { triggerMarkdownDownload } from './modules/export-md.js'
+import { clearReminderBadge, sendNativeNotification, testReminderBadge } from './modules/reminders.js'
 import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-end.js'
 import { LayoutModeStage } from './components/layout-stage.js'
 
@@ -41,6 +52,7 @@ export function PowerToysSettings() {
   const findPrefs = useFindPrefs()
   const exportPrefs = useExportPrefs()
   const watchdogPrefs = useWatchdogPrefs()
+  const remindersPrefs = useRemindersPrefs()
   const snippets = useSnippets()
   const turnEndState = useTurnEnd()
   const turnEnd = turnEndState.value
@@ -55,7 +67,14 @@ export function PowerToysSettings() {
   const [updateInfo, setUpdateInfo] = useState(null)
   const [updateBusy, setUpdateBusy] = useState('')
   const [updateMsg, setUpdateMsg] = useState({ tone: '', text: '' })
+  // Environment diagnostics: the report a user can paste into an issue, so a
+  // machine you cannot reach can still explain which capability is missing.
+  const [diagBusy, setDiagBusy] = useState('')
+  const [diagMsg, setDiagMsg] = useState({ tone: '', text: '' })
+  const [reminderMsg, setReminderMsg] = useState({ tone: '', text: '' })
+  const [configMsg, setConfigMsg] = useState({ tone: '', text: '' })
   const inputRef = useRef(null)
+  const configFileRef = useRef(null)
 
   // The clip itself lives in IndexedDB (a data URL is far past the
   // localStorage quota); only its name is in the config.
@@ -151,6 +170,57 @@ export function PowerToysSettings() {
       setUpdateMsg({ tone: 'warn', text: `更新失败：${String(error?.message ?? error)}` })
     } finally {
       setUpdateBusy('')
+    }
+  }
+
+  /**
+   * Copy the host environment report to the clipboard.
+   *
+   * This exists because the failures that matter (script host disabled, no
+   * .NET compiler, no PowerShell) are invisible from the UI and unreproducible
+   * on the author's machine. One paste replaces a round of guesswork.
+   */
+  const onCopyDiagnostics = async () => {
+    if (diagBusy !== '') return
+    setDiagBusy('copy')
+    setDiagMsg({ tone: '', text: '正在探测本机环境…' })
+    try {
+      const res = await fetch(hostRouteUrl('powertoys/diagnostics?refresh=1'))
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) {
+        setDiagMsg({
+          tone: 'warn',
+          text: data?.message || (res.status === 404
+            ? '重启 DSH 后即可使用环境诊断'
+            : `环境诊断失败（HTTP ${res.status}）`),
+        })
+        return
+      }
+      const text = JSON.stringify(data, null, 2)
+      let copied = false
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text)
+          copied = true
+        }
+      } catch {
+        copied = false
+      }
+      if (!copied) {
+        setDiagMsg({ tone: 'warn', text: `剪贴板不可用，请手动复制：\n${text}` })
+        return
+      }
+      const wsh = data.wscript?.probe ?? {}
+      setDiagMsg({
+        tone: wsh.ok === true ? 'ok' : 'warn',
+        text: wsh.ok === true
+          ? '已复制环境诊断到剪贴板（脚本宿主可用）'
+          : `已复制环境诊断到剪贴板。脚本宿主不可用：${wsh.detail || '原因未知'}`,
+      })
+    } catch (error) {
+      setDiagMsg({ tone: 'warn', text: `环境诊断失败：${String(error?.message ?? error)}` })
+    } finally {
+      setDiagBusy('')
     }
   }
 
@@ -575,6 +645,28 @@ export function PowerToysSettings() {
           ),
         ),
       ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '联动工作区搜索定位高亮'),
+          React.createElement('small', null, '在左侧原生工作区搜索框点进命中的会话后，自动带入搜索词滚动定位并高亮'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-workspace-sync',
+              type: 'checkbox',
+              'data-find-workspace-sync': 'true',
+              'aria-label': '联动工作区搜索定位高亮',
+              checked: findPrefs.workspaceSync !== false,
+              disabled: findDisabled,
+              onChange: event => findPrefsStore.set({ workspaceSync: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              findPrefs.workspaceSync !== false ? '已开启' : '已关闭'),
+          ),
+        ),
+      ),
     )
   }
 
@@ -607,6 +699,26 @@ export function PowerToysSettings() {
       className: 'dsh-powertoys-sub',
       'data-disabled': exportDisabled ? 'true' : 'false',
     },
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '默认导出格式'),
+          React.createElement('small', null, '可在导出弹窗中随时临时切换，并支持按轮次范围切片'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('select', {
+            'aria-label': '默认导出格式',
+            'data-export-format': 'true',
+            value: exportPrefs.format || 'md',
+            disabled: exportDisabled,
+            onChange: event => exportPrefsStore.set({ format: event.target.value }),
+          },
+            ...EXPORT_FORMAT_OPTIONS.map(opt => React.createElement('option', {
+              key: opt.id,
+              value: opt.id,
+            }, opt.label)),
+          ),
+        ),
+      ),
       row('dsh-powertoys-export-thinking', '默认包含思考过程', '以 <details> 折叠块保留模型思考内容', 'includeThinking'),
       row('dsh-powertoys-export-tools', '默认折叠附带工具调用', '勾选后附带折叠的工具参数与截断输出', 'includeTools'),
       row('dsh-powertoys-export-stats', '默认附带 AI 耗时摘要', '在导出文档顶部写入 AI 实际工作时长摘要', 'includeStats'),
@@ -810,6 +922,233 @@ export function PowerToysSettings() {
     )
   }
 
+  const renderRemindersSubSettings = () => {
+    const disabled = features.reminders === false
+    const sizePxMap = { sm: 9, md: 13, lg: 17 }
+    const previewPx = sizePxMap[remindersPrefs.badgeSize] ?? 13
+
+    return React.createElement('div', {
+      className: 'dsh-powertoys-sub',
+      'data-disabled': disabled ? 'true' : 'false',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '任务栏 / 标签页提醒圆点'),
+          React.createElement('small', null, '后台会话完成或等待确认时，在 Windows 桌面端任务栏图标（及网页标签页）叠绘醒目圆点'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-badge',
+              type: 'checkbox',
+              'data-reminders-pref': 'badgeEnabled',
+              'aria-label': '启用任务栏提醒圆点',
+              checked: remindersPrefs.badgeEnabled !== false,
+              disabled,
+              onChange: event => {
+                const next = event.target.checked
+                remindersPrefsStore.set({ badgeEnabled: next })
+                if (!next) void clearReminderBadge()
+              },
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              remindersPrefs.badgeEnabled !== false ? '已开启' : '已关闭'),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '圆点颜色与大小'),
+          React.createElement('small', null, '支持预设色板、取色器自由调色及三档直径'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body dsh-powertoys-badge-controls' },
+          React.createElement('span', {
+            className: 'dsh-powertoys-badge-preview',
+            title: `当前预览：${remindersPrefs.badgeColor} / ${remindersPrefs.badgeSize}`,
+          },
+            React.createElement('span', {
+              className: 'dsh-powertoys-badge-preview-dot',
+              style: {
+                width: `${previewPx}px`,
+                height: `${previewPx}px`,
+                backgroundColor: remindersPrefs.badgeColor,
+              },
+            }),
+          ),
+          ...BADGE_COLOR_PRESETS.map(c => React.createElement('button', {
+            key: c.id,
+            type: 'button',
+            className: 'dsh-powertoys-swatch',
+            'data-active': remindersPrefs.badgeColor === c.id ? 'true' : 'false',
+            title: c.label,
+            'aria-label': `圆点颜色：${c.label}`,
+            disabled: disabled || !remindersPrefs.badgeEnabled,
+            style: { backgroundColor: c.id },
+            onClick: () => remindersPrefsStore.set({ badgeColor: c.id }),
+          })),
+          React.createElement('input', {
+            type: 'color',
+            className: 'dsh-powertoys-color-input',
+            'aria-label': '自定义圆点颜色',
+            value: remindersPrefs.badgeColor,
+            disabled: disabled || !remindersPrefs.badgeEnabled,
+            onChange: event => remindersPrefsStore.set({ badgeColor: event.target.value }),
+          }),
+          React.createElement('select', {
+            'aria-label': '圆点大小',
+            'data-reminders-pref': 'badgeSize',
+            value: remindersPrefs.badgeSize,
+            disabled: disabled || !remindersPrefs.badgeEnabled,
+            onChange: event => remindersPrefsStore.set({ badgeSize: event.target.value }),
+          },
+            ...BADGE_SIZE_OPTIONS.map(opt => React.createElement('option', {
+              key: opt.id,
+              value: opt.id,
+            }, opt.label)),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '系统原生通知'),
+          React.createElement('small', null, '任务完成或等待确认时弹出操作系统右下角原生通知，点击可直达对应会话'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-sys-notify',
+              type: 'checkbox',
+              'data-reminders-pref': 'systemNotifyEnabled',
+              'aria-label': '启用系统原生通知',
+              checked: remindersPrefs.systemNotifyEnabled === true,
+              disabled,
+              onChange: async event => {
+                const next = event.target.checked
+                remindersPrefsStore.set({ systemNotifyEnabled: next })
+                if (next && typeof window.Notification === 'function') {
+                  try {
+                    const perm = window.Notification.permission === 'default'
+                      ? await window.Notification.requestPermission()
+                      : window.Notification.permission
+                    if (perm !== 'granted') {
+                      setReminderMsg({ tone: 'warn', text: `系统通知权限当前为「${perm}」，请在系统通知设置中允许 DeepSeek Harness 通知` })
+                    }
+                  } catch { /* ignore */ }
+                }
+              },
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              remindersPrefs.systemNotifyEnabled === true ? '已开启' : '已关闭'),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '仅后台 / 失焦时弹通知'),
+          React.createElement('small', null, '开启时仅在切出 DSH 窗口或后台会话完成时弹窗；关闭时前台停留也会弹系统通知'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-sys-notify-hidden',
+              type: 'checkbox',
+              'data-reminders-pref': 'systemNotifyOnlyHidden',
+              'aria-label': '仅后台或失焦时弹通知',
+              checked: remindersPrefs.systemNotifyOnlyHidden !== false,
+              disabled: disabled || remindersPrefs.systemNotifyEnabled !== true,
+              onChange: event => remindersPrefsStore.set({ systemNotifyOnlyHidden: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              remindersPrefs.systemNotifyOnlyHidden !== false ? '仅后台' : '总是弹窗'),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '即时调试'),
+          React.createElement('small', null, '直接点按验证任务栏叠加圆点与系统原生通知效果'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body dsh-powertoys-inline-btns' },
+          React.createElement('button', {
+            type: 'button',
+            disabled,
+            onClick: async () => {
+              const res = await testReminderBadge(remindersPrefs)
+              setReminderMsg({
+                tone: res?.ok ? 'ok' : 'warn',
+                text: res?.ok
+                  ? '已点亮任务栏与标签页提醒圆点'
+                  : (res?.error || '已点亮网页标签页圆点（当前环境不支持 Windows 任务栏叠加图标）'),
+              })
+            },
+          }, '测试圆点'),
+          React.createElement('button', {
+            type: 'button',
+            disabled,
+            onClick: async () => {
+              await clearReminderBadge(remindersPrefs)
+              setReminderMsg({ tone: 'ok', text: '已清除任务栏与标签页圆点' })
+            },
+          }, '清除圆点'),
+          React.createElement('button', {
+            type: 'button',
+            disabled,
+            onClick: async () => {
+              const res = await sendNativeNotification({
+                title: 'DSH PowerToys 测试通知',
+                body: '后台会话完成后将通过系统原生通知提醒你。',
+                force: true,
+              })
+              setReminderMsg({
+                tone: res.ok ? 'ok' : 'warn',
+                text: res.ok ? '已发送系统原生测试通知' : `发送失败（${res.reason || '未授权'}）`,
+              })
+            },
+          }, '测试通知'),
+        ),
+      ),
+      reminderMsg.text
+        ? React.createElement('div', {
+            className: 'dsh-powertoys-updater-status',
+            'data-tone': reminderMsg.tone || '',
+          }, reminderMsg.text)
+        : null,
+    )
+  }
+
+  const onExportConfigFile = () => {
+    const payload = exportAllConfig()
+    const stamp = new Date().toISOString().slice(0, 10)
+    const ok = triggerMarkdownDownload(
+      `dsh-powertoys-config-${stamp}.json`,
+      `${JSON.stringify(payload, null, 2)}\n`,
+      'application/json;charset=utf-8',
+    )
+    setConfigMsg({
+      tone: ok ? 'ok' : 'warn',
+      text: ok ? `已导出配置备份 dsh-powertoys-config-${stamp}.json` : '浏览器不支持文件下载',
+    })
+  }
+
+  const onImportConfigFile = async event => {
+    const file = event.target?.files?.[0]
+    if (event.target) event.target.value = ''
+    if (!file) return
+    try {
+      const text = await file.text()
+      const res = importAllConfig(text)
+      setConfigMsg({
+        tone: res.ok ? 'ok' : 'warn',
+        text: res.ok ? `已导入 ${res.importedKeys.length} 组配置并即时生效` : res.error,
+      })
+    } catch {
+      setConfigMsg({ tone: 'warn', text: '读取配置文件失败' })
+    }
+  }
+
   return React.createElement('div', { className: 'dsh-powertoys-settings' },
     React.createElement('div', { className: 'dsh-powertoys-settings-head' },
       React.createElement('div', { className: 'dsh-powertoys-settings-title' }, 'DSH PowerToys'),
@@ -858,8 +1197,98 @@ export function PowerToysSettings() {
           mod.id === 'turnEnd' ? renderTurnEndSubSettings() : null,
           mod.id === 'watchdog' ? renderWatchdogSubSettings() : null,
           mod.id === 'snippets' ? renderSnippetsSubSettings() : null,
+          mod.id === 'reminders' ? renderRemindersSubSettings() : null,
         )
       }),
+    ),
+
+    // Environment diagnostics: probes what this machine can actually do
+    // (script host, .NET compiler, PowerShell, shutdown, zstd) and copies the
+    // report, so a bug on someone else's machine is one paste away.
+    // Placed above the config card so the updater→author-badge adjacency
+    // invariant at the bottom of the page stays untouched.
+    React.createElement('section', {
+      className: 'dsh-powertoys-config-card',
+      'data-powertoys-diagnostics': 'true',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-updater-head' },
+        React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
+          React.createElement('div', { className: 'dsh-powertoys-updater-title-row' },
+            React.createElement('b', null, '环境诊断'),
+          ),
+          React.createElement('small', null, '实测本机脚本宿主、.NET 编译器、PowerShell 与关机命令是否可用，结果可一键复制'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-updater-btn',
+            'data-diagnostics-action': 'copy',
+            disabled: diagBusy !== '',
+            onClick: () => { void onCopyDiagnostics() },
+          }, diagBusy === 'copy' ? '探测中…' : '复制环境诊断'),
+        ),
+      ),
+      diagMsg.text
+        ? React.createElement('div', {
+            className: 'dsh-powertoys-updater-status',
+            'data-tone': diagMsg.tone || '',
+            style: { whiteSpace: 'pre-wrap' },
+          }, diagMsg.text)
+        : null,
+    ),
+
+    React.createElement('section', {
+      className: 'dsh-powertoys-config-card',
+      'data-powertoys-config-backup': 'true',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-updater-head' },
+        React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
+          React.createElement('b', null, '配置预设与导入导出'),
+          React.createElement('small', null, '一键切换场景预设，或备份/恢复全部开关、看门狗、提醒与提示词配置（Schema v1）'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-updater-btn',
+            'data-config-action': 'export',
+            onClick: onExportConfigFile,
+          }, '导出 JSON'),
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-updater-btn',
+            'data-config-action': 'import',
+            onClick: () => configFileRef.current?.click(),
+          }, '导入 JSON'),
+          React.createElement('input', {
+            ref: configFileRef,
+            type: 'file',
+            accept: 'application/json,.json',
+            style: { display: 'none' },
+            onChange: event => { void onImportConfigFile(event) },
+          }),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-preset-grid' },
+        ...CONFIG_PRESETS.map(preset => React.createElement('button', {
+          key: preset.id,
+          type: 'button',
+          className: 'dsh-powertoys-preset-btn',
+          'data-preset': preset.id,
+          onClick: () => {
+            applyConfigPreset(preset.id)
+            setConfigMsg({ tone: 'ok', text: `已应用预设「${preset.title}」` })
+          },
+        },
+          React.createElement('b', null, preset.title),
+          React.createElement('small', null, preset.description),
+        )),
+      ),
+      configMsg.text
+        ? React.createElement('div', {
+            className: 'dsh-powertoys-updater-status',
+            'data-tone': configMsg.tone || '',
+          }, configMsg.text)
+        : null,
     ),
 
     React.createElement('div', { className: 'dsh-powertoys-settings-footer' },
