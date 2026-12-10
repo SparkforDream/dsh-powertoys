@@ -26,7 +26,7 @@
 
 ### 1. 模块化架构与无损配置迁移
 
-- `lib/client.js` 由 `src/client/**` 通过零依赖脚本 `scripts/build-client.mjs` 生成，以 `id: 'dsh-powertoys'` 加载，通过声明式 `MODULES` 注册表定义六个可独立开关的模块：`duration`、`explorer`、`find`、`reload`、`alert`、`turnEnd`。
+- `lib/client.js` 由 `src/client/**` 通过零依赖脚本 `scripts/build-client.mjs` 生成，以 `id: 'dsh-powertoys'` 加载，通过声明式 `MODULES` 注册表定义十一个可独立开关的模块：`duration`、`explorer`、`find`、`exportMd`、`reload`、`alert`、`turnEnd`、`watchdog`、`snippets`、`commandPalette`、`reminders`。
 - 设置页注册于 `settings.section`（`id: 'powertoys'`，标签 `'DSH PowerToys'`），所有模块开关即时生效，无需刷新页面。
 - 存储键名与迁移策略：
   - 模块开关：`localStorage['dsh-powertoys:features']`（首次加载若不存在则自动从旧键 `dsh-workbench:features` 迁移并落盘）。
@@ -97,13 +97,18 @@ lib/
   host/
     stats-projection.js        # powertoysStats 会话事件折叠投影
     shutdown.js                # /powertoys/shutdown 鉴权路由与安全护栏
+    lifecycle.js               # /powertoys/lifecycle 重启/关闭（脚本宿主 + WMI 辅助进程）
+    capabilities.js            # 环境能力探测与诊断路由
+    search.js                  # /powertoys/search 跨会话全文搜索
+    taskbar-badge.js           # /powertoys/badge 任务栏提醒圆点
+    export-md.js / updater.js / watchdog.js / watchdog-detector.js
   client.js                    # [自动生成] DSH 浏览器端单文件 bundle
 src/client/
   react.js                     # React 运行时桥接
   constants.js                 # 常量、Slot IDs、存储键、MODULES 注册表
   format.js / styles.js / icons.js / audio.js
-  stores/                      # config.js（持久化）, turn-end.js（非持久化）
-  modules/                     # duration / explorer / find / reload / alert / turn-end
+  stores/                      # config.js（持久化）, turn-end.js（非持久化）, notify-bus.js, hub-bridge.js
+  modules/                     # duration / explorer / find / export-md / reload / alert / turn-end / watchdog / snippets / hub / reminders / layout-flight
   settings.js / index.js       # 设置页与主装配
 ```
 
@@ -117,7 +122,11 @@ src/client/
 
 | 脚本 | 作用 |
 |---|---|
-| `test/client-build.mjs` | 校验全部 21 个源码/宿主文件语法、`lib/client.js` 与 `src/client/**` 逐字节一致，及纯 ESM 模块直接导入单测 |
+| `test/client-build.mjs` | 校验全部源码/宿主文件语法、`lib/client.js` 与 `src/client/**` 逐字节一致，及纯 ESM 模块直接导入单测 |
+| `test/capabilities.mjs` | 脚本宿主探针（真实子进程）、路径解析、重启路由在脚本宿主不可用时返回 409 而非假成功、诊断路由只读 |
+| `test/v090-features.mjs` | 跨会话搜索（冷 `.zstd` 日志、多命中 `matches[]`、敏感信息脱敏）、配置导入导出与预设 |
+| `test/watchdog-detector.mjs` / `test/watchdog-route.mjs` | 看门狗检测算法（完整参数签名、跨步重复）与路由 |
+| `test/hub-and-snippets.mjs` / `test/export-md-route.mjs` / `test/update-route.mjs` | 总控台与提示词库、导出路由、自更新路由 |
 | `test/replay.mjs <jsonl>` | 插件折叠 vs 独立重算，逐字段对账 |
 | `test/verify.mjs [jsonl]` | 审批扣除、未决审批不泄漏与中止清理（传入日志与 `$DSH_SESSION_STATS` 时可与官方 `sessionStats` 逐字段对齐） |
 | `test/ask-fold.mjs` | 合成 8 分钟提问等待，8 项断言 |
@@ -161,4 +170,18 @@ writeFileSync('out.jsonl', zlib.zstdDecompressSync(readFileSync(process.argv[1])
 - `toolMs` 含 `tool/call` → `approval/asked` 之间的毫秒级调度开销。
 - `step/end` 是原子事件：跨基线的步骤会把基线之前那段一起结算，分窗口对账时需单独扣（见 `test/fold-growth.mjs` 的 `straddlerMs`）。
 - 子代理工时不计入父会话，父侧只记 `subagent` 这一次调用的跨度。
-- 查找只覆盖已加载到 DOM 的消息，更早的历史需先向上滚动加载。
+- 查找的「当前会话」范围只覆盖已加载到 DOM 的消息；跨会话搜索命中后由前端自动翻载历史再定位，超长会话最多翻 45 页。
+- DSH 历史按尾到头分页，没有「围绕某条消息载入」的接口，因此深层跳转要等占位「正在读取会话」消失。
+
+## 七、跨会话搜索与一键定位（0.9.0）
+
+- **宿主侧**：`lib/host/search.js` 先查内存/会话索引，再扫描磁盘 `.jsonl.zstd`（多帧解压，按 mtime 缓存，排除子代理）。每个会话最多返回 12 处命中 `matches: [{ seq, turn, role, snippet, anchorPhrase }]` 与 `matchCount`；片段输出前对 `sk-*`、`gh*_`、`npm_*`、`AKIA*`、`Bearer` 等敏感串脱敏为 `[已脱敏]`。日志文件名不再写死（`pickSessionLogFile`），适应 DSH 升级后的版本号变化。
+- **前端侧**：点击命中后切换会话，等待占位消失、再用 `sessions` 服务的 `loadThrough(seq)` / `loadOlder()` 翻载历史，按 `anchorPhrase` 定位并高亮。`sessions` 通过可选子注入获取，不阻塞插件激活。
+
+## 八、跑在陬生环境里的健壮性设计（0.9.0）
+
+- **服务读取**：`getService(name)` 优先 `ctx.get(name)`，退化为带 try/catch 的直接读取，避免 Cordis 「`cannot get property without inject`」异常被 React 事件处理吞掉。跳转会话入口 `openWorkspaceSession` 失败（服务缺失、无 `openSession`/`open`、调用抛错）时弹出可见提示并写控制台，看门狗按钮、系统通知点击、完成/待确认通知共用该入口。
+- **故障隔离**：路由用 `registerIsolated` 注册，槽位用 `injectSlot` 注入，一个功能失败不会拖垮整个插件。
+- **重启/关闭**：执行前用 `probeWsh` 真跑一次脚本宿主，并检测 `wscript → WMI Win32_Process.Create → wscript` 链路，不可用分别返回 409 `script-host-unavailable` / `wmi-spawn-blocked`；`spawnChecked` 观察退出码，非零返回 500。重启时优先通过任务栏固定的、指向 DSH 的快捷方式启动，尽力使新窗口沿用固定图标身份（未在多机验证）。
+- **看门狗**：工具签名用完整参数哈希，跨步重复才算循环，同 step 的并行扇出不计重复；SSE 断线后回落轮询。
+- **导出**：读事件抛错时明确标注截断位置，不再把半截当完整导出。
