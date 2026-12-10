@@ -1,6 +1,6 @@
 {
   "name": "dsh-powertoys",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "DSH PowerToys：模块化工作台工具集，支持思考看门狗（防雷霆大思考复读与发散）、AI 实际工作时长、工作区目录入口、会话内查找与大纲导航、一键导出纯净 Markdown、刷新与进程控制菜单、确认弹窗重复提醒，以及对话框快捷响铃与关机/睡眠/休眠，即时生效。",
   "type": "module",
   "license": "AGPL-3.0-only",
