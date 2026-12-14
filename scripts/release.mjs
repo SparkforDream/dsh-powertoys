@@ -27,11 +27,37 @@ const DEFAULT_PROXY = 'http://127.0.0.1:7897';
 
 // Never stage or publish local agent/CI scratch directories or secrets.
 const FORBIDDEN_PREFIXES = ['.agents/', '.github/', '.env', 'node_modules/'];
+
+/**
+ * Build a matcher for this machine's Windows profile path (`C:\Users\<name>`).
+ *
+ * The username is read at runtime instead of being written into the source:
+ * a literal name both leaks whose machine the repository was prepared on and
+ * silently stops matching on any other machine, which is exactly when a leak
+ * would slip through. Both separator styles are accepted, and the name is
+ * regex-escaped so a user such as `a.b` or `x+y` cannot turn into a wildcard.
+ *
+ * @returns a RegExp matching absolute profile paths, or null when the name is
+ *          unknown/too short to be meaningful.
+ */
+function buildLocalUserPathPattern() {
+  const user = String(process.env.USERNAME ?? '').trim();
+  // A 1-2 character name would match far too much unrelated text.
+  if (user.length < 3) return null;
+  const escaped = user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`[A-Za-z]:[\\\\/]Users[\\\\/]${escaped}(?![\\w.-])`, 'i');
+}
+
+const LOCAL_USER_PATH_RE = buildLocalUserPathPattern();
+
 const SECRET_PATTERNS = [
   { name: 'GitHub PAT', re: /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/ },
   { name: 'npm token', re: /\bnpm_[A-Za-z0-9]{20,}\b/ },
   { name: 'OpenAI/Anthropic key', re: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/ },
-  { name: 'Local Windows user path', re: /C:\\Users\\86481|C:\/Users\/86481/i },
+  // Only registered when this machine's username is known; see above.
+  ...(LOCAL_USER_PATH_RE === null
+    ? []
+    : [{ name: 'Local Windows user path', re: LOCAL_USER_PATH_RE }]),
 ];
 
 const argv = process.argv.slice(2);
@@ -68,6 +94,11 @@ function extractChangelogSection(changelogText, version) {
 }
 
 function getStageableFiles() {
+  // `core.quotepath=off` keeps non-ASCII (e.g. Chinese) paths literal instead
+  // of octal-escaped, so the paths handed to `git add` are the real ones.
+  // `run()` trims its output, which would eat the leading space of an unstaged
+  // entry (" M path") and shift every column; spawn directly and keep the raw
+  // stdout instead.
   const raw = spawnSync('git', ['-c', 'core.quotepath=off', 'status', '--porcelain', '-uall'], { cwd: ROOT, encoding: 'utf8' });
   if (raw.status !== 0) throw new Error(`git status failed: ${(raw.stderr || '').trim()}`);
   const statusOut = raw.stdout || '';

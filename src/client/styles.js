@@ -172,6 +172,60 @@ export const CSS = `
 .dsh-powertoys-modules {
   display: flex; flex-direction: column; gap: 8px;
 }
+/* Level 2 → level 3: one collapsible group per semantic category. */
+.dsh-powertoys-cat-group {
+  display: flex; flex-direction: column; gap: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.18));
+  background: var(--dsw-alias-bg-layer-1, rgba(128,128,128,.03));
+  padding: 8px;
+}
+.dsh-powertoys-cat-head {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0; border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.dsh-powertoys-cat-head:hover {
+  background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.08));
+}
+.dsh-powertoys-cat-head b { font-size: 12.5px; font-weight: 600; }
+.dsh-powertoys-cat-head small {
+  margin-left: auto;
+  color: var(--dsw-alias-label-secondary, rgba(233,233,236,.52));
+  font-size: 11px;
+}
+.dsh-powertoys-cat-caret {
+  width: 12px; flex: 0 0 12px;
+  color: var(--dsw-alias-label-secondary, rgba(233,233,236,.6));
+  font-size: 10px; line-height: 1;
+}
+.dsh-powertoys-cat-body {
+  display: flex; flex-direction: column; gap: 8px;
+  padding-left: 4px;
+}
+/* Level 3 → level 4: per-module detail expander. */
+.dsh-powertoys-module-expand {
+  flex: 0 0 auto;
+  width: 22px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.22));
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, rgba(233,233,236,.7));
+  font-size: 10px; line-height: 1;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.dsh-powertoys-module-expand:hover {
+  background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.1));
+  color: inherit;
+}
 .dsh-powertoys-module {
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.22));
@@ -187,7 +241,31 @@ export const CSS = `
   gap: 14px;
 }
 .dsh-powertoys-module-meta { flex: 1 1 auto; min-width: 0; }
+.dsh-powertoys-module-title-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+}
 .dsh-powertoys-module-meta b { display: block; font-size: 13px; font-weight: 600; }
+.dsh-powertoys-match-tag {
+  display: inline-flex; align-items: center;
+  padding: 1px 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; line-height: 1.5;
+  background: rgba(79, 140, 255, .14);
+  border: 1px solid rgba(79, 140, 255, .32);
+  color: var(--dsw-alias-brand-primary, #5b97ff);
+}
+.dsh-powertoys-search-empty {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px; border-radius: 10px;
+  border: 1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.3));
+  color: var(--dsw-alias-label-secondary, rgba(233,233,236,.68));
+  font-size: 12.5px;
+}
+.dsh-powertoys-subdivider {
+  margin: 12px 0 6px; padding-top: 10px;
+  border-top: 1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.22));
+  font-size: 11px; font-weight: 600; letter-spacing: .02em;
+  color: var(--dsw-alias-label-secondary, rgba(233,233,236,.68));
+}
 .dsh-powertoys-module-meta small {
   display: block; margin-top: 3px;
   color: var(--dsw-alias-label-secondary, rgba(233,233,236,.58));
@@ -411,6 +489,12 @@ export const CSS = `
   color: #f06553;
   box-shadow: 0 0 0 1px rgba(235, 92, 74, .12), inset 0 1px 0 rgba(255,255,255,.24);
 }
+.dsh-powertoys-composer-btn[data-armed="true"][data-tone="awake"] {
+  background: rgba(245, 166, 35, .16);
+  border-color: rgba(245, 166, 35, .48);
+  color: #e5a03b;
+  box-shadow: 0 0 0 1px rgba(245, 166, 35, .12), inset 0 1px 0 rgba(255,255,255,.24);
+}
 .dsh-powertoys-composer-dot {
   position: absolute; top: 3px; right: 3px;
   width: 6px; height: 6px; border-radius: 999px;
@@ -489,6 +573,15 @@ export const CSS = `
 .dsh-powertoys-glass-pill[data-tone="danger"] {
   background: rgba(235, 92, 74, .2);
   color: #f06553;
+}
+.dsh-powertoys-glass-pill[data-tone="awake"] {
+  background: rgba(245, 166, 35, .2);
+  color: #e5a03b;
+}
+.dsh-powertoys-glass-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary, rgba(233, 233, 236, .62));
 }
 .dsh-powertoys-glass-close {
   border: 0; background: transparent; color: inherit; cursor: pointer;

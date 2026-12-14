@@ -3,7 +3,7 @@
  * Settings → DSH PowerToys modular control panel.
  */
 import { React, useEffect, useRef, useState } from './react.js'
-import { MODULES, hostRouteUrl } from './constants.js'
+import { MODULES, hostRouteUrl, matchSettingsModule } from './constants.js'
 import { BilibiliIcon, GitHubIcon } from './icons.js'
 import { clipDel, clipGet, clipPut, playAlert } from './audio.js'
 import {
@@ -12,22 +12,28 @@ import {
   BUILTIN_SOUNDS,
   CONFIG_PRESETS,
   EXPORT_FORMAT_OPTIONS,
+  REMOTE_NOTIFY_PROVIDERS,
   WATCHDOG_SENSITIVITY_OPTIONS,
   applyConfigPreset,
+  clearHubFrecency,
   exportAllConfig,
   exportPrefsStore,
   featureStore,
   findPrefsStore,
   importAllConfig,
+  layoutPrefsStore,
   notifyStore,
   remindersPrefsStore,
+  remoteNotifyStore,
   resetAllConfig,
   snippetsStore,
   useExportPrefs,
   useFeatures,
   useFindPrefs,
+  useLayoutPrefs,
   useNotifyConfig,
   useRemindersPrefs,
+  useRemoteNotifyPrefs,
   useSnippets,
   useWatchdogPrefs,
   watchdogPrefsStore,
@@ -35,6 +41,7 @@ import {
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from './stores/turn-end.js'
 import { triggerMarkdownDownload } from './modules/export-md.js'
 import { clearReminderBadge, sendNativeNotification, testReminderBadge } from './modules/reminders.js'
+import { postRemoteNotify } from './modules/remote-notify.js'
 import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './modules/turn-end.js'
 import { LayoutModeStage } from './components/layout-stage.js'
 
@@ -51,8 +58,10 @@ export function PowerToysSettings() {
   const config = useNotifyConfig()
   const findPrefs = useFindPrefs()
   const exportPrefs = useExportPrefs()
+  const layoutPrefs = useLayoutPrefs()
   const watchdogPrefs = useWatchdogPrefs()
   const remindersPrefs = useRemindersPrefs()
+  const remotePrefs = useRemoteNotifyPrefs()
   const snippets = useSnippets()
   const turnEndState = useTurnEnd()
   const turnEnd = turnEndState.value
@@ -67,11 +76,34 @@ export function PowerToysSettings() {
   const [updateInfo, setUpdateInfo] = useState(null)
   const [updateBusy, setUpdateBusy] = useState('')
   const [updateMsg, setUpdateMsg] = useState({ tone: '', text: '' })
-  // Environment diagnostics: the report a user can paste into an issue, so a
-  // machine you cannot reach can still explain which capability is missing.
-  const [diagBusy, setDiagBusy] = useState('')
-  const [diagMsg, setDiagMsg] = useState({ tone: '', text: '' })
   const [reminderMsg, setReminderMsg] = useState({ tone: '', text: '' })
+  const [remoteMsg, setRemoteMsg] = useState({ tone: '', text: '' })
+  const [remoteBusy, setRemoteBusy] = useState(false)
+  const [moduleFilter, setModuleFilter] = useState('')
+  const [moduleCategory, setModuleCategory] = useState('all')
+  const [compactModules, setCompactModules] = useState(false)
+  /**
+   * Which category groups are open (level 2 → level 3 navigation).
+   *
+   * Absent means open: the page must render every module on first paint, so the
+   * default state is "everything visible" and a group is only hidden once the
+   * user explicitly collapses it.
+   */
+  const [collapsedCats, setCollapsedCats] = useState({})
+  /**
+   * Which module cards have their detail panel open (level 3 → level 4).
+   * Same absent-means-open convention, so `compactModules` stays the global
+   * "collapse everything" shortcut without changing this per-card state.
+   */
+  const [collapsedModules, setCollapsedModules] = useState({})
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [diagReport, setDiagReport] = useState(null)
+  const [diagCopyMsg, setDiagCopyMsg] = useState('')
+  // Host environment probe (separate from the route self-check above): this one
+  // reports what the *machine* can actually do — script host, .NET compiler,
+  // PowerShell, shutdown — which the browser cannot see at all.
+  const [envDiagBusy, setEnvDiagBusy] = useState(false)
+  const [envDiagMsg, setEnvDiagMsg] = useState({ tone: '', text: '' })
   const [configMsg, setConfigMsg] = useState({ tone: '', text: '' })
   const inputRef = useRef(null)
   const configFileRef = useRef(null)
@@ -170,57 +202,6 @@ export function PowerToysSettings() {
       setUpdateMsg({ tone: 'warn', text: `更新失败：${String(error?.message ?? error)}` })
     } finally {
       setUpdateBusy('')
-    }
-  }
-
-  /**
-   * Copy the host environment report to the clipboard.
-   *
-   * This exists because the failures that matter (script host disabled, no
-   * .NET compiler, no PowerShell) are invisible from the UI and unreproducible
-   * on the author's machine. One paste replaces a round of guesswork.
-   */
-  const onCopyDiagnostics = async () => {
-    if (diagBusy !== '') return
-    setDiagBusy('copy')
-    setDiagMsg({ tone: '', text: '正在探测本机环境…' })
-    try {
-      const res = await fetch(hostRouteUrl('powertoys/diagnostics?refresh=1'))
-      const data = await res.json().catch(() => null)
-      if (!res.ok || !data?.ok) {
-        setDiagMsg({
-          tone: 'warn',
-          text: data?.message || (res.status === 404
-            ? '重启 DSH 后即可使用环境诊断'
-            : `环境诊断失败（HTTP ${res.status}）`),
-        })
-        return
-      }
-      const text = JSON.stringify(data, null, 2)
-      let copied = false
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(text)
-          copied = true
-        }
-      } catch {
-        copied = false
-      }
-      if (!copied) {
-        setDiagMsg({ tone: 'warn', text: `剪贴板不可用，请手动复制：\n${text}` })
-        return
-      }
-      const wsh = data.wscript?.probe ?? {}
-      setDiagMsg({
-        tone: wsh.ok === true ? 'ok' : 'warn',
-        text: wsh.ok === true
-          ? '已复制环境诊断到剪贴板（脚本宿主可用）'
-          : `已复制环境诊断到剪贴板。脚本宿主不可用：${wsh.detail || '原因未知'}`,
-      })
-    } catch (error) {
-      setDiagMsg({ tone: 'warn', text: `环境诊断失败：${String(error?.message ?? error)}` })
-    } finally {
-      setDiagBusy('')
     }
   }
 
@@ -447,6 +428,43 @@ export function PowerToysSettings() {
             },
           }),
           React.createElement('span', { className: 'dsh-powertoys-num' }, '秒'),
+        ),
+      ),
+
+      React.createElement('div', { className: 'dsh-powertoys-subdivider' },
+        '运行中防休眠（独立保活开关，无需开启上方关机待命；输入框亦有独立咖啡杯按钮一键切换）'),
+
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '长任务运行中自动防休眠'),
+          React.createElement('small', null, '有任意会话在运行期间通过系统保活锁防止电脑自动睡眠；全部跑完后立即释放（不阻塞结束后自动睡眠/休眠）'),
+        ),
+        React.createElement('label', { className: 'dsh-powertoys-check' },
+          React.createElement('input', {
+            type: 'checkbox',
+            'data-role': 'turnend-keep-awake',
+            checked: layoutPrefs.keepAwakeWhileRunning === true,
+            disabled: turnEndDisabled,
+            onChange: event => layoutPrefsStore.set({ keepAwakeWhileRunning: event.target.checked }),
+          }),
+          React.createElement('span', null, layoutPrefs.keepAwakeWhileRunning === true ? '已启用' : '未开启'),
+        ),
+      ),
+
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '防休眠时同时保持亮屏'),
+          React.createElement('small', null, '默认仅阻止系统睡眠、允许显示器自动息屏省电；开启后屏幕也会保持常亮'),
+        ),
+        React.createElement('label', { className: 'dsh-powertoys-check' },
+          React.createElement('input', {
+            type: 'checkbox',
+            'data-role': 'turnend-keep-awake-display',
+            checked: layoutPrefs.keepAwakeDisplay === true,
+            disabled: turnEndDisabled || layoutPrefs.keepAwakeWhileRunning !== true,
+            onChange: event => layoutPrefsStore.set({ keepAwakeDisplay: event.target.checked }),
+          }),
+          React.createElement('span', null, layoutPrefs.keepAwakeDisplay === true ? '保持亮屏' : '允许息屏'),
         ),
       ),
 
@@ -722,6 +740,71 @@ export function PowerToysSettings() {
       row('dsh-powertoys-export-thinking', '默认包含思考过程', '以 <details> 折叠块保留模型思考内容', 'includeThinking'),
       row('dsh-powertoys-export-tools', '默认折叠附带工具调用', '勾选后附带折叠的工具参数与截断输出', 'includeTools'),
       row('dsh-powertoys-export-stats', '默认附带 AI 耗时摘要', '在导出文档顶部写入 AI 实际工作时长摘要', 'includeStats'),
+      row('dsh-powertoys-export-rich-copy', '富文本双格式拷贝', '导出菜单与总控台支持同时写入 HTML 与纯文本，粘贴到飞书 / Word / Notion 保留排版', 'richCopyEnabled'),
+      row('dsh-powertoys-export-table-csv', '对话表格一键导出 CSV', '在对话内 Markdown 表格上方显示「导出 CSV」按钮（带 UTF-8 BOM，Excel 打开中文不乱码）', 'tableCsvEnabled'),
+    )
+  }
+
+  const renderCommandPaletteSubSettings = () => {
+    const paletteDisabled = features.commandPalette === false && layoutPrefs.hubMode !== true
+    const toggleRow = (id, label, desc, key, disabled) => React.createElement('div', { className: 'dsh-powertoys-field' },
+      React.createElement('div', { className: 'dsh-powertoys-field-label' },
+        React.createElement('b', null, label),
+        React.createElement('small', null, desc),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field-body' },
+        React.createElement('label', { className: 'dsh-powertoys-switch' },
+          React.createElement('input', {
+            id,
+            type: 'checkbox',
+            'data-layout-pref': key,
+            'aria-label': label,
+            checked: layoutPrefs[key] !== false,
+            disabled,
+            onChange: event => layoutPrefsStore.set({ [key]: event.target.checked }),
+          }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+            layoutPrefs[key] !== false ? '已开启' : '已关闭'),
+        ),
+      ),
+    )
+
+    return React.createElement('div', { className: 'dsh-powertoys-sub' },
+      toggleRow(
+        'dsh-powertoys-hub-frecency',
+        '命令总控台 Frecency 智能排序',
+        '按使用频次与 48 小时时间衰减自动把常用命令排在前面',
+        'frecencyEnabled',
+        paletteDisabled,
+      ),
+      toggleRow(
+        'dsh-powertoys-draft-vault',
+        '输入框按会话防丢草稿箱',
+        '按会话隔离 400ms 防抖暂存草稿，发送时同步清理，切会话或刷新不丢字',
+        'draftVaultEnabled',
+        false,
+      ),
+      toggleRow(
+        'dsh-powertoys-token-pill',
+        '输入框实时 Token 估算胶囊',
+        '中英代码混合轻量估算（零依赖），输入超 20k Token 时温和提醒',
+        'tokenEstimateEnabled',
+        false,
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '常用命令排序记录'),
+          React.createElement('small', null, '清空后命令总控台恢复默认分组顺序'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-btn',
+            onClick: () => clearHubFrecency(),
+          }, '清空常用记录'),
+        ),
+      ),
     )
   }
 
@@ -1119,6 +1202,128 @@ export function PowerToysSettings() {
     )
   }
 
+  const renderRemoteNotifySubSettings = () => {
+    const disabled = features.remoteNotify === false
+    const p = remotePrefs.provider || 'bark'
+    const textInput = (label, desc, field, placeholder, type = 'text') => React.createElement('div', { className: 'dsh-powertoys-field' },
+      React.createElement('div', { className: 'dsh-powertoys-field-label' },
+        React.createElement('b', null, label),
+        React.createElement('small', null, desc),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field-body' },
+        React.createElement('input', {
+          type,
+          'aria-label': label,
+          'data-remote-field': field,
+          value: remotePrefs[field] || '',
+          placeholder,
+          disabled,
+          style: { minWidth: '220px' },
+          onChange: event => remoteNotifyStore.set({ [field]: event.target.value }),
+        }),
+      ),
+    )
+
+    return React.createElement('div', {
+      className: 'dsh-powertoys-sub',
+      'data-disabled': disabled ? 'true' : 'false',
+      'data-remote-notify-panel': 'true',
+    },
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '推送通道'),
+          React.createElement('small', null, '全部请求经由本地 Host 路由发出（零 CORS、自动继承系统代理，导出配置时默认脱敏凭据）'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('select', {
+            'aria-label': '远程推送通道',
+            'data-remote-provider': 'true',
+            value: p,
+            disabled,
+            onChange: event => remoteNotifyStore.set({ provider: event.target.value }),
+          },
+            ...REMOTE_NOTIFY_PROVIDERS.map(item => React.createElement('option', {
+              key: item.id,
+              value: item.id,
+            }, item.label)),
+          ),
+        ),
+      ),
+      p === 'bark' ? textInput('Bark URL 或设备 Key', '支持 https://api.day.app/<Key> 或自建 Bark 地址', 'url', 'https://api.day.app/你的Key') : null,
+      (p === 'feishu' || p === 'dingtalk' || p === 'wecom' || p === 'webhook')
+        ? textInput('Webhook URL', '群机器人或自定义 Webhook 接收地址（仅支持 http/https）', 'url', 'https://...', 'password')
+        : null,
+      (p === 'feishu' || p === 'dingtalk')
+        ? textInput('加签密钥 Secret（可选）', '机器人启用签名校验时填写，将在 Host 侧自动计算 HMAC-SHA256', 'secret', 'SEC...（留空则不加签）', 'password')
+        : null,
+      p === 'telegram' ? textInput('Bot Token', '由 @BotFather 生成的 Bot Token', 'botToken', '123456:ABC...', 'password') : null,
+      p === 'telegram' ? textInput('Chat ID', '接收提醒的个人或群组 Chat ID', 'chatId', '例如 123456789') : null,
+      p === 'ntfy' ? textInput('ntfy Topic', '订阅主题名（默认走 https://ntfy.sh）', 'topic', '例如 dsh-my-alerts') : null,
+      p === 'ntfy' ? textInput('自建服务器 URL（可选）', '留空默认使用 https://ntfy.sh', 'url', 'https://ntfy.sh') : null,
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '防打扰策略'),
+          React.createElement('small', null, '默认仅在窗口失焦/后台且任务完成超过最短时长时推送（审批与看门狗告警免阈值直推）'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              type: 'checkbox',
+              'aria-label': '仅后台或失焦时推送',
+              checked: remotePrefs.onlyWhenHidden !== false,
+              disabled,
+              onChange: event => remoteNotifyStore.set({ onlyWhenHidden: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              remotePrefs.onlyWhenHidden !== false ? '仅后台' : '总是推送'),
+          ),
+          React.createElement('select', {
+            'aria-label': '隐私脱敏级别',
+            value: remotePrefs.privacyMode || 'title-only',
+            disabled,
+            onChange: event => remoteNotifyStore.set({ privacyMode: event.target.value }),
+          },
+            React.createElement('option', { value: 'title-only' }, '仅标题（隐私保护）'),
+            React.createElement('option', { value: 'with-summary' }, '标题 + 摘要'),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '连通性测试'),
+          React.createElement('small', null, '向当前配置的通道发送一条测试推送并显示真实耗时与返回状态'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('button', {
+            type: 'button',
+            disabled: disabled || remoteBusy,
+            'data-remote-test-btn': 'true',
+            onClick: async () => {
+              setRemoteBusy(true)
+              setRemoteMsg({ tone: '', text: '正在通过 Host 路由发送测试推送…' })
+              const res = await postRemoteNotify({ action: 'test', prefs: remotePrefs })
+              const first = Array.isArray(res?.results) ? res.results[0] : null
+              setRemoteBusy(false)
+              setRemoteMsg({
+                tone: res?.ok ? 'ok' : 'warn',
+                text: res?.ok
+                  ? `推送成功（${first?.provider || p} · ${first?.durationMs ?? 0}ms）`
+                  : (first?.error || res?.error || '推送失败，请检查 URL/Token 或代理配置'),
+              })
+            },
+          }, remoteBusy ? '发送中…' : '发送测试推送'),
+        ),
+      ),
+      remoteMsg.text
+        ? React.createElement('div', {
+            className: 'dsh-powertoys-updater-status',
+            'data-tone': remoteMsg.tone || '',
+          }, remoteMsg.text)
+        : null,
+    )
+  }
+
   const onExportConfigFile = () => {
     const payload = exportAllConfig()
     const stamp = new Date().toISOString().slice(0, 10)
@@ -1149,6 +1354,160 @@ export function PowerToysSettings() {
     }
   }
 
+  const onRunDiagnostics = async () => {
+    setDiagBusy(true)
+    setDiagCopyMsg('')
+    const probes = [
+      { id: 'search', label: '跨会话搜索 (/powertoys/search)', path: 'powertoys/search?q=' },
+      { id: 'stats', label: '7 日效率汇总 (/powertoys/stats-summary)', path: 'powertoys/stats-summary?days=7' },
+      { id: 'remote', label: '远程推送路由 (/powertoys/remote-notify)', path: 'powertoys/remote-notify' },
+      { id: 'badge', label: '任务栏圆点 (/powertoys/badge)', path: 'powertoys/badge' },
+      // `/watchdog/state` is the registered route; `/watchdog/status` never
+      // existed, so this probe reported FAIL on a healthy host and made the
+      // health check cry wolf about the one module that was fine.
+      { id: 'watchdog', label: '思考看门狗 (/powertoys/watchdog/state)', path: 'powertoys/watchdog/state' },
+      { id: 'update', label: '插件自更新 (/powertoys/update)', path: 'powertoys/update' },
+      { id: 'keepAwake', label: '长任务防休眠 (/powertoys/keep-awake)', path: 'powertoys/keep-awake' },
+      { id: 'env', label: '环境诊断 (/powertoys/diagnostics)', path: 'powertoys/diagnostics' },
+    ]
+    const routeResults = await Promise.all(probes.map(async p => {
+      const t0 = Date.now()
+      try {
+        const res = await fetch(hostRouteUrl(p.path))
+        return { ...p, ok: res.ok, status: res.status, ms: Date.now() - t0 }
+      } catch (err) {
+        return { ...p, ok: false, status: 0, ms: Date.now() - t0, error: err?.message || 'network' }
+      }
+    }))
+    const highlightReady = typeof window !== 'undefined' && Boolean(window.CSS?.highlights)
+    const notifyPerm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+    setDiagReport({
+      checkedAt: new Date().toLocaleTimeString(),
+      routes: routeResults,
+      highlightReady,
+      notifyPerm,
+      enabledCount: MODULES.filter(m => features[m.id] !== false).length,
+      totalCount: MODULES.length,
+    })
+    setDiagBusy(false)
+  }
+
+  /**
+   * Probe the host machine's external capabilities and copy the report.
+   *
+   * Complements `onRunDiagnostics`: that one proves the plugin's own routes
+   * answer; this one proves the *system* can do what the routes will ask of it
+   * (Windows Script Host, .NET compiler, PowerShell, shutdown). Those failures
+   * are invisible from the browser and unreproducible on the author's machine,
+   * so one paste replaces a round of guesswork.
+   */
+  const onCopyEnvDiagnostics = async () => {
+    if (envDiagBusy) return
+    setEnvDiagBusy(true)
+    setEnvDiagMsg({ tone: '', text: '正在探测本机环境…' })
+    try {
+      const res = await fetch(hostRouteUrl('powertoys/diagnostics?refresh=1'))
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) {
+        setEnvDiagMsg({
+          tone: 'warn',
+          text: data?.message || (res.status === 404
+            ? '重启 DSH 后即可使用环境诊断'
+            : `环境诊断失败（HTTP ${res.status}）`),
+        })
+        return
+      }
+      const text = JSON.stringify(data, null, 2)
+      let copied = false
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text)
+          copied = true
+        }
+      } catch {
+        copied = false
+      }
+      if (!copied) {
+        setEnvDiagMsg({ tone: 'warn', text: `剪贴板不可用，请手动复制：\n${text}` })
+        return
+      }
+      const wsh = data.wscript?.probe ?? {}
+      setEnvDiagMsg({
+        tone: wsh.ok === true ? 'ok' : 'warn',
+        text: wsh.ok === true
+          ? '已复制环境诊断到剪贴板（脚本宿主可用）'
+          : `已复制环境诊断到剪贴板。脚本宿主不可用：${wsh.detail || '原因未知'}`,
+      })
+    } catch (error) {
+      setEnvDiagMsg({ tone: 'warn', text: `环境诊断失败：${String(error?.message ?? error)}` })
+    } finally {
+      setEnvDiagBusy(false)
+    }
+  }
+
+  const MODULE_CATEGORIES = [
+    { id: 'all', label: '全部', ids: null },
+    { id: 'nav', label: '导航与编辑', ids: new Set(['find', 'snippets', 'explorer', 'commandPalette']) },
+    { id: 'guard', label: '守护与提醒', ids: new Set(['reminders', 'remoteNotify', 'watchdog', 'alert', 'turnEnd']) },
+    { id: 'insight', label: '洞察与导出', ids: new Set(['duration', 'exportMd']) },
+    { id: 'sys', label: '系统控制', ids: new Set(['reload']) },
+  ]
+  const activeCat = MODULE_CATEGORIES.find(c => c.id === moduleCategory) ?? MODULE_CATEGORIES[0]
+
+  /**
+   * Modules that own a level-4 detail panel — every module.
+   *
+   * Kept as an explicit set rather than deleted so the render loop reads the
+   * same either way, and so a future module can be excluded deliberately rather
+   * than by forgetting to add it here.
+   */
+  const MODULE_DETAIL_IDS = new Set(MODULES.map(mod => mod.id))
+
+  /**
+   * Level-4 panel for one module: its existing settings surface, unchanged.
+   *
+   * Every module gets one — the four modules without dedicated settings render
+   * an explicit "this module has no options" panel rather than silently
+   * omitting the level, so the navigation depth is uniform and a user who
+   * expands `duration` learns why there is nothing to configure instead of
+   * wondering whether the expander is broken.
+   *
+   * @param mod - the module registry entry.
+   * @returns the level-4 panel element.
+   */
+  const renderModuleDetail = mod => {
+    switch (mod.id) {
+      case 'find': return renderFindSubSettings()
+      case 'exportMd': return renderExportMdSubSettings()
+      case 'alert': return renderAlertSubSettings()
+      case 'turnEnd': return renderTurnEndSubSettings()
+      case 'watchdog': return renderWatchdogSubSettings()
+      case 'snippets': return renderSnippetsSubSettings()
+      case 'commandPalette': return renderCommandPaletteSubSettings()
+      case 'reminders': return renderRemindersSubSettings()
+      case 'remoteNotify': return renderRemoteNotifySubSettings()
+      default:
+        return React.createElement('div', { className: 'dsh-powertoys-module-body' },
+          React.createElement('small', {
+            style: { color: 'var(--dsw-alias-label-secondary, rgba(233,233,236,.58))' },
+          }, '该项没有可调参数：开关即全部设置。'),
+        )
+    }
+  }
+
+  const trimmedFilter = moduleFilter.trim()
+  const hasSearchQuery = trimmedFilter.length > 0
+  const moduleMatches = new Map(
+    MODULES.map(mod => [mod.id, matchSettingsModule(mod, trimmedFilter)]),
+  )
+  const visibleCats = MODULE_CATEGORIES.filter(cat => {
+    // The "all" bucket is a filter, not a group: when active it renders the
+    // real categories below so the page keeps its level-2 structure.
+    if (cat.id === 'all') return false
+    if (!hasSearchQuery) return activeCat.id === 'all' || activeCat.id === cat.id
+    return MODULES.some(mod => cat.ids.has(mod.id) && moduleMatches.get(mod.id)?.matched)
+  })
+
   return React.createElement('div', { className: 'dsh-powertoys-settings' },
     React.createElement('div', { className: 'dsh-powertoys-settings-head' },
       React.createElement('div', { className: 'dsh-powertoys-settings-title' }, 'DSH PowerToys'),
@@ -1160,80 +1519,199 @@ export function PowerToysSettings() {
 
     React.createElement(LayoutModeStage),
 
-    React.createElement('div', { className: 'dsh-powertoys-modules' },
-      MODULES.map(mod => {
-        const enabled = features[mod.id] !== false
-        return React.createElement('section', {
-          key: mod.id,
-          className: 'dsh-powertoys-module',
-          'data-module': mod.id,
-          'data-enabled': enabled ? 'true' : 'false',
-        },
-          React.createElement('div', { className: 'dsh-powertoys-module-head' },
-            React.createElement('div', { className: 'dsh-powertoys-module-meta' },
-              React.createElement('b', null, mod.title),
-              React.createElement('small', null, mod.description),
-            ),
-            React.createElement('label', { className: 'dsh-powertoys-switch' },
-              React.createElement('input', {
-                id: `dsh-powertoys-toggle-${mod.id}`,
-                type: 'checkbox',
-                'data-module': mod.id,
-                'aria-label': `启用${mod.title}`,
-                checked: enabled,
-                onChange: event => featureStore.setEnabled(mod.id, event.target.checked),
-              }),
-              React.createElement('span', {
-                className: 'dsh-powertoys-switch-track',
-                'aria-hidden': 'true',
-              }),
-              React.createElement('span', { className: 'dsh-powertoys-switch-state' },
-                enabled ? '已开启' : '已关闭'),
-            ),
-          ),
-          mod.id === 'find' ? renderFindSubSettings() : null,
-          mod.id === 'exportMd' ? renderExportMdSubSettings() : null,
-          mod.id === 'alert' ? renderAlertSubSettings() : null,
-          mod.id === 'turnEnd' ? renderTurnEndSubSettings() : null,
-          mod.id === 'watchdog' ? renderWatchdogSubSettings() : null,
-          mod.id === 'snippets' ? renderSnippetsSubSettings() : null,
-          mod.id === 'reminders' ? renderRemindersSubSettings() : null,
-        )
-      }),
+    React.createElement('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: '8px', margin: '10px 0 8px' },
+    },
+      React.createElement('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+        React.createElement('input', {
+          type: 'search',
+          className: 'dsh-powertoys-snippet-search',
+          'data-settings-module-search': 'true',
+          'aria-label': '搜索 PowerToys 功能模块',
+          placeholder: '按模块名或功能关键词搜索（如：防睡眠 / 红点 / 手机推送 / 导出 / 看门狗）…',
+          value: moduleFilter,
+          onChange: event => setModuleFilter(event.target.value),
+        }),
+        React.createElement('button', {
+          type: 'button',
+          className: 'dsh-powertoys-updater-btn',
+          'data-settings-compact-toggle': 'true',
+          onClick: () => setCompactModules(v => !v),
+        }, compactModules ? '展开详情' : '折叠详情'),
+      ),
+      React.createElement('div', {
+        style: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
+        'data-settings-category-bar': 'true',
+      },
+        ...MODULE_CATEGORIES.map(cat => React.createElement('button', {
+          key: cat.id,
+          type: 'button',
+          className: 'dsh-powertoys-outline-filter',
+          'data-settings-category': cat.id,
+          'data-active': moduleCategory === cat.id ? 'true' : 'false',
+          onClick: () => setModuleCategory(cat.id),
+        }, cat.label)),
+      ),
     ),
 
-    // Environment diagnostics: probes what this machine can actually do
-    // (script host, .NET compiler, PowerShell, shutdown, zstd) and copies the
-    // report, so a bug on someone else's machine is one paste away.
-    // Placed above the config card so the updater→author-badge adjacency
-    // invariant at the bottom of the page stays untouched.
+    React.createElement('div', { className: 'dsh-powertoys-modules' },
+      ...(visibleCats.length === 0 && hasSearchQuery
+        ? [React.createElement('div', {
+            key: 'search-empty',
+            className: 'dsh-powertoys-search-empty',
+            'data-settings-search-empty': 'true',
+          },
+            React.createElement('span', null, `未找到与「${trimmedFilter}」匹配的功能模块`),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-updater-btn',
+              onClick: () => setModuleFilter(''),
+            }, '清空搜索'),
+          )]
+        : visibleCats.map(cat => {
+            const catModules = MODULES.filter(mod => cat.ids.has(mod.id) && moduleMatches.get(mod.id)?.matched)
+            const catEnabled = catModules.filter(mod => features[mod.id] !== false).length
+            // Auto-expand groups while searching so matched modules are never hidden.
+            const catCollapsed = !hasSearchQuery && collapsedCats[cat.id] === true
+            return React.createElement('section', {
+              key: `cat-${cat.id}`,
+              className: 'dsh-powertoys-cat-group',
+              'data-settings-cat-group': cat.id,
+              'data-collapsed': catCollapsed ? 'true' : 'false',
+            },
+              React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-cat-head',
+                'data-settings-cat-toggle': cat.id,
+                'aria-expanded': catCollapsed ? 'false' : 'true',
+                onClick: () => setCollapsedCats(prev => ({ ...prev, [cat.id]: !(prev[cat.id] === true) })),
+              },
+                React.createElement('span', { className: 'dsh-powertoys-cat-caret' }, catCollapsed ? '▸' : '▾'),
+                React.createElement('b', null, cat.label),
+                React.createElement('small', null, `${catEnabled}/${catModules.length} 项已启用`),
+              ),
+              catCollapsed ? null : React.createElement('div', { className: 'dsh-powertoys-cat-body' },
+                ...catModules.map(mod => {
+                  const enabled = features[mod.id] !== false
+                  const detailOpen = compactModules !== true && collapsedModules[mod.id] !== true
+                  const hasDetail = MODULE_DETAIL_IDS.has(mod.id)
+                  const matchInfo = moduleMatches.get(mod.id)
+                  const showMatchTag = hasSearchQuery && matchInfo?.via === 'keyword' && matchInfo.matchedKeyword
+                  return React.createElement('section', {
+                    key: mod.id,
+                    className: 'dsh-powertoys-module',
+                    'data-module': mod.id,
+                    'data-enabled': enabled ? 'true' : 'false',
+                    'data-detail-open': detailOpen ? 'true' : 'false',
+                  },
+                    React.createElement('div', { className: 'dsh-powertoys-module-head' },
+                      React.createElement('div', { className: 'dsh-powertoys-module-meta' },
+                        React.createElement('div', { className: 'dsh-powertoys-module-title-row' },
+                          React.createElement('b', null, mod.title),
+                          showMatchTag
+                            ? React.createElement('span', {
+                                className: 'dsh-powertoys-match-tag',
+                                'data-settings-match-tag': 'true',
+                              }, `含：${matchInfo.matchedKeyword}`)
+                            : null,
+                        ),
+                        React.createElement('small', null, mod.description),
+                      ),
+                      React.createElement('label', { className: 'dsh-powertoys-switch' },
+                        React.createElement('input', {
+                          id: `dsh-powertoys-toggle-${mod.id}`,
+                          type: 'checkbox',
+                          'data-module': mod.id,
+                          'aria-label': `启用${mod.title}`,
+                          checked: enabled,
+                          onChange: event => featureStore.setEnabled(mod.id, event.target.checked),
+                        }),
+                        React.createElement('span', {
+                          className: 'dsh-powertoys-switch-track',
+                          'aria-hidden': 'true',
+                        }),
+                        React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+                          enabled ? '已开启' : '已关闭'),
+                      ),
+                      hasDetail
+                        ? React.createElement('button', {
+                            type: 'button',
+                            className: 'dsh-powertoys-module-expand',
+                            'data-settings-module-toggle': mod.id,
+                            'aria-expanded': detailOpen ? 'true' : 'false',
+                            title: detailOpen ? '收起该项设置' : '展开该项设置',
+                            onClick: () => setCollapsedModules(prev => ({ ...prev, [mod.id]: !(prev[mod.id] === true) })),
+                          }, detailOpen ? '▾' : '▸')
+                        : null,
+                    ),
+                    detailOpen ? renderModuleDetail(mod) : null,
+                  )
+                }),
+              ),
+            )
+          })),
+    ),
+
     React.createElement('section', {
       className: 'dsh-powertoys-config-card',
       'data-powertoys-diagnostics': 'true',
     },
       React.createElement('div', { className: 'dsh-powertoys-updater-head' },
         React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
-          React.createElement('div', { className: 'dsh-powertoys-updater-title-row' },
-            React.createElement('b', null, '环境诊断'),
-          ),
-          React.createElement('small', null, '实测本机脚本宿主、.NET 编译器、PowerShell 与关机命令是否可用，结果可一键复制'),
+          React.createElement('b', null, '一键健康自检'),
+          React.createElement('small', null, '检测全部 Host 路由连通性、系统通知权限与 CSS 高亮运行时能力'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
           React.createElement('button', {
             type: 'button',
             className: 'dsh-powertoys-updater-btn',
-            'data-diagnostics-action': 'copy',
-            disabled: diagBusy !== '',
-            onClick: () => { void onCopyDiagnostics() },
-          }, diagBusy === 'copy' ? '探测中…' : '复制环境诊断'),
+            'data-diag-action': 'run',
+            disabled: diagBusy,
+            onClick: () => { void onRunDiagnostics() },
+          }, diagBusy ? '自检中…' : '开始自检'),
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-updater-btn',
+            'data-diagnostics-action': 'env',
+            disabled: envDiagBusy,
+            title: '实测本机脚本宿主、.NET 编译器、PowerShell 与关机命令是否可用，结果复制到剪贴板',
+            onClick: () => { void onCopyEnvDiagnostics() },
+          }, envDiagBusy ? '探测中…' : '环境诊断'),
+          diagReport
+            ? React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-updater-btn',
+                onClick: async () => {
+                  const lines = [
+                    `DSH PowerToys 诊断报告 (${diagReport.checkedAt})`,
+                    `启用模块: ${diagReport.enabledCount}/${diagReport.totalCount} | 高亮 API: ${diagReport.highlightReady ? 'OK' : 'N/A'} | 通知权限: ${diagReport.notifyPerm}`,
+                    ...diagReport.routes.map(r => `- ${r.ok ? 'OK' : 'FAIL'} ${r.label} (HTTP ${r.status}, ${r.ms}ms)`),
+                  ].join('\n')
+                  try {
+                    await navigator.clipboard.writeText(lines)
+                    setDiagCopyMsg('已复制诊断报告到剪贴板')
+                  } catch {
+                    setDiagCopyMsg('当前环境不支持自动复制')
+                  }
+                },
+              }, '复制报告')
+            : null,
         ),
       ),
-      diagMsg.text
+      diagReport
         ? React.createElement('div', {
             className: 'dsh-powertoys-updater-status',
-            'data-tone': diagMsg.tone || '',
+            'data-tone': diagReport.routes.every(r => r.ok) ? 'ok' : 'warn',
+          },
+            `${diagReport.routes.filter(r => r.ok).length}/${diagReport.routes.length} 条 Host 路由连通 · 高亮 API ${diagReport.highlightReady ? '正常' : '不可用'} · 通知权限 ${diagReport.notifyPerm}${diagCopyMsg ? ` · ${diagCopyMsg}` : ''}`,
+          )
+        : null,
+      envDiagMsg.text
+        ? React.createElement('div', {
+            className: 'dsh-powertoys-updater-status',
+            'data-tone': envDiagMsg.tone || '',
             style: { whiteSpace: 'pre-wrap' },
-          }, diagMsg.text)
+          }, envDiagMsg.text)
         : null,
     ),
 
@@ -1244,7 +1722,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-updater-head' },
         React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
           React.createElement('b', null, '配置预设与导入导出'),
-          React.createElement('small', null, '一键切换场景预设，或备份/恢复全部开关、看门狗、提醒与提示词配置（Schema v1）'),
+          React.createElement('small', null, '一键切换场景预设，或备份/恢复全部开关、看门狗、提醒与提示词配置（Schema v2 · 默认脱敏推送凭据）'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
           React.createElement('button', {

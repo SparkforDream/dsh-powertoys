@@ -32,7 +32,10 @@ import {
   WATCHDOG_SENSITIVITY_OPTIONS,
   isFeatureEnabled,
   layoutPrefsStore,
+  recordHubCommandUsage,
   useExportPrefs,
+  useHubFrecency,
+  useLayoutPrefs,
   useFeatureEnabled,
   useFeatures,
   useHubMode,
@@ -46,6 +49,7 @@ import { resolveFileManagerApp } from './explorer.js'
 import { fetchLifecycleInfo } from './reload.js'
 import { clearReminderBadge } from './reminders.js'
 import { openFindBar } from './find.js'
+import { copyActiveConversationRichText } from './content-tools.js'
 import {
   buildClientExportFilename,
   copyMarkdownText,
@@ -61,7 +65,13 @@ import { insertTextIntoComposer } from './snippets.js'
  * `hubBridgeStore` regardless of whether header icons are expanded or packed.
  */
 export function SessionHeaderBridge({ sessionId, useSessions, useChat, useProjection }) {
-  const cwd = typeof useSessions === 'function' ? useSessions(s => s?.byId?.[sessionId]?.cwd) : undefined
+  const cwd = typeof useSessions === 'function'
+    ? useSessions(s => {
+      const row = s?.byId?.[sessionId]
+      const projected = row?.projectionValues?.workingDirectory
+      return typeof projected === 'string' && projected ? projected : row?.cwd
+    })
+    : undefined
   const sessionTitle = typeof useSessions === 'function' ? (useSessions(s => s?.byId?.[sessionId]?.title) ?? '') : ''
   const stats = typeof useProjection === 'function' ? useProjection('powertoysStats') : null
   const nodes = typeof useChat === 'function' ? useChat(s => s?.legacy?.nodes) : undefined
@@ -159,6 +169,7 @@ export function buildHubCommands({
   snippets,
   confirmAction,
   lifecycle,
+  layoutPrefs = {},
 }) {
   const items = []
   const on = id => features[id] !== false
@@ -229,6 +240,14 @@ export function buildHubCommands({
       disabled: !bridge.sessionId,
       icon: 'download',
     })
+    items.push({
+      id: 'export-rich-copy',
+      group: '会话工具',
+      title: '复制当前会话富文本（飞书 / Word / Notion）',
+      subtitle: '双格式写入 HTML + 纯文本，粘贴保留标题与表格',
+      keywords: 'copy rich html word feishu notion 富文本 复制 表格',
+      icon: 'download',
+    })
   }
   if (on('reminders')) {
     items.push({
@@ -262,6 +281,16 @@ export function buildHubCommands({
         : `全部会话空闲后延迟 ${turnEnd.shutdownDelaySec} 秒执行`,
       keywords: 'power shutdown sleep hibernate 关机 睡眠 休眠 电源',
       badge: (turnEnd.shutdownArmed || shutdown !== null) ? '已武装' : '',
+      icon: 'power',
+    })
+    const keepAwakeOn = layoutPrefs.keepAwakeWhileRunning === true
+    items.push({
+      id: 'turnend-keep-awake',
+      group: '提醒与守卫',
+      title: keepAwakeOn ? '关闭长任务运行中防休眠' : '开启长任务运行中防休眠',
+      subtitle: keepAwakeOn ? '当前已开启：会话跑动时阻止系统自动睡眠，结束后立即释放' : '跑长代码任务或夜间挂机时防止电脑中途自动睡死',
+      keywords: 'keep awake sleep caffeinate 防休眠 保活 挂机 睡眠',
+      badge: keepAwakeOn ? '保活中' : '',
       icon: 'power',
     })
   }
@@ -354,11 +383,47 @@ function renderHubIcon(kind) {
 }
 
 /**
+ * Compute time-decayed Frecency score (48-hour half-life) for one Command Hub entry.
+ */
+export function computeFrecencyScore(entry, now = Date.now()) {
+  if (!entry || typeof entry !== 'object') return 0
+  const count = Number(entry.count)
+  const lastUsedAt = Number(entry.lastUsedAt)
+  if (!Number.isFinite(count) || count <= 0 || !Number.isFinite(lastUsedAt) || lastUsedAt <= 0) {
+    return 0
+  }
+  const ageHours = Math.max(0, (now - lastUsedAt) / 3_600_000)
+  return count / (1 + ageHours / 48)
+}
+
+/**
+ * Stable Frecency ranking: used commands bubble to the top by score; unused
+ * commands strictly preserve their original curated group order.
+ */
+export function sortHubCommandsByFrecency(commands, usageMap, now = Date.now()) {
+  if (!Array.isArray(commands) || commands.length <= 1) return commands
+  if (!usageMap || typeof usageMap !== 'object') return commands
+  return commands
+    .map((item, idx) => ({
+      item,
+      idx,
+      score: computeFrecencyScore(usageMap[item.id], now),
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score
+      return a.idx - b.idx
+    })
+    .map(row => row.item)
+}
+
+/**
  * Centered Liquid Glass Command Hub overlay (`shell.overlay`).
  */
 export function CommandHubModal() {
   const paletteEnabled = useFeatureEnabled('commandPalette')
   const hubMode = useHubMode()
+  const layoutPrefs = useLayoutPrefs()
+  const hubFrecency = useHubFrecency()
   const features = useFeatures()
   const bridge = useHubBridge()
   const exportPrefs = useExportPrefs()
@@ -423,17 +488,21 @@ export function CommandHubModal() {
     snippets,
     confirmAction,
     lifecycle,
-  }), [features, hubMode, bridge, turnEnd, shutdown, watchdogPrefs, snippets, confirmAction, lifecycle])
+    layoutPrefs,
+  }), [features, hubMode, bridge, turnEnd, shutdown, watchdogPrefs, snippets, confirmAction, lifecycle, layoutPrefs])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return allCommands
-    const terms = q.split(/\s+/).filter(Boolean)
-    return allCommands.filter(item => {
-      const hay = `${item.title} ${item.subtitle || ''} ${item.group} ${item.keywords || ''}`.toLowerCase()
-      return terms.every(t => hay.includes(t))
-    })
-  }, [allCommands, query])
+    const base = !q
+      ? allCommands
+      : allCommands.filter(item => {
+          const terms = q.split(/\s+/).filter(Boolean)
+          const hay = `${item.title} ${item.subtitle || ''} ${item.group} ${item.keywords || ''}`.toLowerCase()
+          return terms.every(t => hay.includes(t))
+        })
+    if (layoutPrefs.frecencyEnabled === false) return base
+    return sortHubCommandsByFrecency(base, hubFrecency)
+  }, [allCommands, query, layoutPrefs.frecencyEnabled, hubFrecency])
 
   const clampedIdx = filtered.length === 0 ? 0 : Math.min(activeIdx, filtered.length - 1)
 
@@ -493,6 +562,9 @@ export function CommandHubModal() {
 
   const execute = useCallback(async item => {
     if (!item || item.disabled) return
+    if (layoutPrefs.frecencyEnabled !== false) {
+      recordHubCommandUsage(item.id)
+    }
     if (item.id !== 'lifecycle-restart' && item.id !== 'lifecycle-quit') {
       setConfirmAction('')
     }
@@ -537,6 +609,11 @@ export function CommandHubModal() {
     }
     if (item.id === 'export-copy') {
       await runExport('copy', 'md')
+      return
+    }
+    if (item.id === 'export-rich-copy') {
+      const res = await copyActiveConversationRichText()
+      setStatus({ tone: res.ok ? 'ok' : 'warn', text: res.message })
       return
     }
     if (item.id === 'reminders-clear-badge') {
@@ -613,13 +690,19 @@ export function CommandHubModal() {
       if (res.ok && res.mode !== 'clipboard') setOpen(false)
       return
     }
+    if (item.id === 'turnend-keep-awake') {
+      const next = layoutPrefs.keepAwakeWhileRunning !== true
+      layoutPrefsStore.set({ keepAwakeWhileRunning: next })
+      setStatus({ tone: 'ok', text: next ? '已开启长任务运行中防休眠' : '已关闭长任务防休眠' })
+      return
+    }
     if (item.id === 'layout-toggle') {
       const next = !hubMode
       layoutFlightStore.requestFlight(next ? 'pack' : 'burst')
       layoutPrefsStore.set({ hubMode: next })
       setOpen(false)
     }
-  }, [bridge.cwd, confirmAction, hubMode, runExport, shutdown, turnEnd, watchdogPrefs.sensitivity])
+  }, [bridge.cwd, confirmAction, hubMode, layoutPrefs.keepAwakeWhileRunning, runExport, shutdown, turnEnd, watchdogPrefs.sensitivity])
 
   const onKeyDown = useCallback(event => {
     if (event.key === 'Escape') {

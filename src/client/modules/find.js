@@ -75,17 +75,23 @@ function isVisibleText(node) {
   return false
 }
 
-/**
- * Collect every painted match of `query` inside `root`, in document order.
- * @param root - scope element.
- * @param query - literal needle (case-insensitive).
- * @param limit - hard cap so a one-letter query cannot freeze the tab.
- * @returns ranges, ready for the CSS Custom Highlight API.
- */
-function collectRanges(root, query, limit) {
-  const ranges = []
-  if (root === null || query === '') return ranges
-  const needle = query.toLowerCase()
+// Per-root cached list of searchable text nodes so typing in the find bar does
+// not re-walk the entire DOM tree on every keystroke. Invalidated whenever the
+// MutationObserver bumps `textNodeCacheGeneration`.
+let textNodeCacheGeneration = 0
+const textNodeCache = new WeakMap() // Element -> { generation, nodes }
+
+function invalidateTextNodeCache() {
+  textNodeCacheGeneration += 1
+}
+
+function getSearchableTextNodes(root) {
+  if (root === null) return []
+  const cached = textNodeCache.get(root)
+  if (cached && cached.generation === textNodeCacheGeneration) {
+    return cached.nodes
+  }
+  const nodes = []
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement
@@ -97,19 +103,77 @@ function collectRanges(root, query, limit) {
     },
   })
   let node = walker.nextNode()
-  while (node !== null && ranges.length < limit) {
+  while (node !== null) {
+    nodes.push(node)
+    node = walker.nextNode()
+  }
+  textNodeCache.set(root, { generation: textNodeCacheGeneration, nodes })
+  return nodes
+}
+
+/**
+ * Create a lightweight range for `CSS.highlights`.
+ * Uses `StaticRange` when available so Chromium does not pay live DOM-mutation
+ * tracking overhead for hundreds of background highlights; geometry callers
+ * materialize a single live `Range` on demand via `toLiveRange()`.
+ */
+function createHighlightRange(node, startOffset, endOffset) {
+  const StaticRangeCtor = typeof window !== 'undefined' ? window.StaticRange : undefined
+  if (typeof StaticRangeCtor === 'function') {
+    try {
+      return new StaticRangeCtor({
+        startContainer: node,
+        startOffset,
+        endContainer: node,
+        endOffset,
+      })
+    } catch {
+      // Fall back to live Range below.
+    }
+  }
+  const range = document.createRange()
+  range.setStart(node, startOffset)
+  range.setEnd(node, endOffset)
+  return range
+}
+
+/** Convert a `StaticRange` (which has no `getBoundingClientRect`) into a live `Range`. */
+function toLiveRange(range) {
+  if (range === null || range === undefined) return null
+  if (typeof range.getBoundingClientRect === 'function') return range
+  try {
+    const live = document.createRange()
+    live.setStart(range.startContainer, range.startOffset)
+    live.setEnd(range.endContainer, range.endOffset)
+    return live
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Collect every painted match of `query` inside `root`, in document order.
+ * @param root - scope element.
+ * @param query - literal needle (case-insensitive).
+ * @param limit - hard cap so a one-letter query cannot freeze the tab.
+ * @returns ranges, ready for the CSS Custom Highlight API.
+ */
+function collectRanges(root, query, limit) {
+  const ranges = []
+  if (root === null || query === '') return ranges
+  const needle = query.toLowerCase()
+  const nodes = getSearchableTextNodes(root)
+  for (let i = 0; i < nodes.length && ranges.length < limit; i += 1) {
+    const node = nodes[i]
+    if (node.isConnected === false) continue
     const haystack = (node.nodeValue ?? '').toLowerCase()
     if (haystack.includes(needle) && isVisibleText(node)) {
       let from = haystack.indexOf(needle)
       while (from !== -1 && ranges.length < limit) {
-        const range = document.createRange()
-        range.setStart(node, from)
-        range.setEnd(node, from + needle.length)
-        ranges.push(range)
+        ranges.push(createHighlightRange(node, from, from + needle.length))
         from = haystack.indexOf(needle, from + needle.length)
       }
     }
-    node = walker.nextNode()
   }
   return ranges
 }
@@ -171,7 +235,9 @@ function innerScroller(node, stopAt) {
  * @param smooth - animate.
  */
 function centreIn(scroller, range, smooth) {
-  const rect = range.getBoundingClientRect()
+  const live = toLiveRange(range)
+  if (live === null) return
+  const rect = live.getBoundingClientRect()
   const box = scroller.getBoundingClientRect()
   if (rect.height === 0 && rect.width === 0) return
   // Release the app's follow pin. Its reading policy only needs the gesture
@@ -552,6 +618,7 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
     if (!enabled || !open) return undefined
     let timer
     const observer = new MutationObserver(() => {
+      invalidateTextNodeCache()
       clearTimeout(timer)
       timer = setTimeout(() => setRevision(value => value + 1), 220)
     })
@@ -610,6 +677,7 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
     setOpen(false)
     setOutlineOpen(false)
     setCrossOpen(false)
+    invalidateTextNodeCache()
     paint([], 0)
     rangesRef.current = []
   }, [])

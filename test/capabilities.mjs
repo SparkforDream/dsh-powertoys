@@ -171,6 +171,79 @@ function makeRes() {
 }
 
 {
+  // The script host runs fine, but the restart worker is launched through
+  // `wscript -> WMI Win32_Process.Create -> wscript`. Security suites (Huorong
+  // and friends) routinely allow the first hop and block this one, which used
+  // to accept the request and silently do nothing.
+  const { routes, ctx } = makeCtx()
+  let spawnCalls = 0
+  let writeCalls = 0
+  registerLifecycleRoute(ctx, {
+    platform: 'win32',
+    execPath: 'D:\\deepseek harness\\DeepSeek Harness.exe',
+    ppid: 4242,
+    env: {},
+    spawn: () => { spawnCalls += 1; throw new Error('spawn must not be reached') },
+    writeFileSync: () => { writeCalls += 1 },
+    probeWsh: async () => ({
+      ok: true,
+      code: 0,
+      detail: '',
+      wmi: { ok: false, detail: 'WMI 启动子进程失败' },
+    }),
+  })
+  const route = routes.get('/powertoys/lifecycle')
+  const res = makeRes()
+  await route.handler(makeReq({ method: 'POST', body: JSON.stringify({ action: 'restart' }) }), res)
+  check('WMI-blocked script host answers 409 wmi-spawn-blocked, not a fake 200', () => {
+    assert.equal(res.statusCode, 409)
+    const body = JSON.parse(res.payload)
+    assert.equal(body.code, 'wmi-spawn-blocked')
+    assert.equal(body.ok, false)
+    assert.match(body.message, /WMI/)
+    assert.equal(body.detail, 'WMI 启动子进程失败')
+  })
+  check('WMI-blocked script host writes no temp script and spawns nothing', () => {
+    assert.equal(writeCalls, 0, 'no worker/boot script may be written')
+    assert.equal(spawnCalls, 0, 'no helper process may be started')
+  })
+}
+
+{
+  // Probes that predate the WMI hop (or a host that injects a bare verdict)
+  // report no `wmi` field at all. That must be read as "not checked", never as
+  // "blocked", otherwise every restart on such a build would be refused.
+  const { routes, ctx } = makeCtx()
+  let spawnCalls = 0
+  let writeCalls = 0
+  registerLifecycleRoute(ctx, {
+    platform: 'win32',
+    execPath: 'D:\\deepseek harness\\DeepSeek Harness.exe',
+    ppid: 4242,
+    env: {},
+    spawn: () => {
+      spawnCalls += 1
+      const child = new EventEmitter()
+      child.unref = () => {}
+      queueMicrotask(() => child.emit('exit', 0))
+      return child
+    },
+    writeFileSync: () => { writeCalls += 1 },
+    probeWsh: async () => ({ ok: true, code: 0, detail: '' }),
+    exitWindowMs: 800,
+  })
+  const route = routes.get('/powertoys/lifecycle')
+  const res = makeRes()
+  await route.handler(makeReq({ method: 'POST', body: JSON.stringify({ action: 'restart' }) }), res)
+  check('probe without a wmi field skips the WMI check and answers 200', () => {
+    assert.equal(res.statusCode, 200)
+    assert.equal(JSON.parse(res.payload).ok, true)
+    assert.equal(writeCalls, 2, 'worker + boot script must still be written')
+    assert.equal(spawnCalls, 1, 'the helper must still be started')
+  })
+}
+
+{
   const { routes, ctx } = makeCtx()
   registerLifecycleRoute(ctx, {
     platform: 'win32',
@@ -259,6 +332,24 @@ await checkAsync('detectEnvironmentCapabilities never throws on this machine', a
   const report = await detectEnvironmentCapabilities({ force: true })
   assert.equal(typeof report.platform, 'string')
   assert.equal(typeof report.wscript.probe.ok, 'boolean')
+})
+
+await checkAsync('probe report carries a well-formed wmi verdict on Windows', async () => {
+  const report = await detectEnvironmentCapabilities({ force: true })
+  const probe = report.wscript.probe
+  if (!Object.hasOwn(probe, 'wmi')) {
+    // Only Windows runs the WMI hop; everywhere else the field is absent by
+    // design and there is nothing further to pin.
+    assert.notEqual(report.platform, 'win32', 'a Windows probe must report the WMI hop')
+    return
+  }
+  assert.equal(typeof probe.wmi, 'object', 'wmi must be an object')
+  assert.notEqual(probe.wmi, null, 'wmi must not be null')
+  assert.equal(typeof probe.wmi.ok, 'boolean', 'wmi.ok must be a boolean')
+  assert.equal(typeof probe.wmi.detail, 'string', 'wmi.detail must be a string')
+  assert.deepEqual(Object.keys(probe.wmi).sort(), ['detail', 'ok'], 'wmi must expose exactly { ok, detail }')
+  if (probe.wmi.ok) assert.equal(probe.wmi.detail, '', 'a passing WMI hop carries no failure text')
+  else assert.ok(probe.wmi.detail.length > 0, 'a blocked WMI hop must explain why')
 })
 
 console.log('')

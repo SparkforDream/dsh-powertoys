@@ -480,7 +480,7 @@ function makeEvents() {
 
   const exported = exportAllConfig(Date.UTC(2026, 11, 8, 2, 0))
   assert.equal(exported.plugin, 'dsh-powertoys')
-  assert.equal(exported.schemaVersion, 1)
+  assert.equal(exported.schemaVersion, 2)
 
   resetAllConfig()
   assert.equal(featureStore.getSnapshot().value.explorer, true)

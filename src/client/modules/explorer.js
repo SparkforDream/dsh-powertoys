@@ -42,7 +42,11 @@ export function ExplorerButton({ useSessions, sessionId }) {
   const enabled = useFeatureEnabled('explorer')
   const hubMode = useHubMode()
   const concealed = useSlotConcealed('explorer')
-  const cwd = useSessions(s => s.byId[sessionId]?.cwd)
+  const cwd = useSessions(s => {
+    const row = s?.byId?.[sessionId]
+    const projected = row?.projectionValues?.workingDirectory
+    return typeof projected === 'string' && projected ? projected : row?.cwd
+  })
   const [state, setState] = useState('idle')
   const title = cwd === undefined
     ? '工作区路径未知，暂不能打开'

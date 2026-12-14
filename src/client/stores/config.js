@@ -10,11 +10,13 @@ import {
   EXPORT_PREFS_KEY,
   FEATURES_KEY,
   FIND_PREFS_KEY,
+  HUB_FRECENCY_KEY,
   LAYOUT_PREFS_KEY,
   LEGACY_FEATURES_KEY,
   LEGACY_NOTIFY_KEY,
   NOTIFY_KEY,
   REMINDERS_PREFS_KEY,
+  REMOTE_NOTIFY_PREFS_KEY,
   SNIPPETS_KEY,
   WATCHDOG_PREFS_KEY,
   readStorageJson,
@@ -22,6 +24,7 @@ import {
   writeStorageJson,
 } from '../constants.js'
 import { turnEndStore } from './turn-end.js'
+import { broadcastConfigChange, subscribeConfigSync } from '../utils/tab-sync.js'
 
 /* ---------------- pending-interaction alert ---------------- */
 
@@ -132,6 +135,7 @@ function createConfigStores() {
   const commitFeatures = (next, syncNotify) => {
     featureSnapshot = { status: 'ready', value: next }
     writeStorageJson(FEATURES_KEY, next)
+    broadcastConfigChange(FEATURES_KEY)
     if (next.turnEnd === false) {
       // Disarm any un-fired one-shot intents when the module is switched off,
       // while leaving an already-scheduled OS shutdown intact for cancellation.
@@ -146,11 +150,28 @@ function createConfigStores() {
   const commitNotify = (next, syncFeatures) => {
     notifySnapshot = { status: 'ready', value: next }
     writeStorageJson(NOTIFY_KEY, next)
+    broadcastConfigChange(NOTIFY_KEY)
     emitNotify()
     if (syncFeatures && featureSnapshot.value.alert !== next.enabled) {
       commitFeatures(sanitizeFeatures({ ...featureSnapshot.value, alert: next.enabled }), false)
     }
   }
+
+  subscribeConfigSync(FEATURES_KEY, () => {
+    const raw = readStorageJson(FEATURES_KEY)
+    if (raw === null) return
+    const next = sanitizeFeatures(raw)
+    featureSnapshot = { status: 'ready', value: next }
+    if (next.turnEnd === false) turnEndStore.disarm('all')
+    emitFeatures()
+  })
+
+  subscribeConfigSync(NOTIFY_KEY, () => {
+    const raw = readStorageJson(NOTIFY_KEY)
+    if (raw === null) return
+    notifySnapshot = { status: 'ready', value: sanitizeNotify(raw) }
+    emitNotify()
+  })
 
   const featureStore = {
     getSnapshot: () => featureSnapshot,
@@ -203,6 +224,8 @@ export const DEFAULT_EXPORT_PREFS = {
   lastTurns: 5,
   fromTurn: 1,
   toTurn: 10,
+  richCopyEnabled: true,
+  tableCsvEnabled: true,
 }
 
 export function sanitizeExportPrefs(raw) {
@@ -216,6 +239,8 @@ export function sanitizeExportPrefs(raw) {
   if (Number.isFinite(raw.lastTurns)) out.lastTurns = Math.min(200, Math.max(1, Math.round(raw.lastTurns)))
   if (Number.isFinite(raw.fromTurn)) out.fromTurn = Math.min(999, Math.max(1, Math.round(raw.fromTurn)))
   if (Number.isFinite(raw.toTurn)) out.toTurn = Math.min(999, Math.max(1, Math.round(raw.toTurn)))
+  if (typeof raw.richCopyEnabled === 'boolean') out.richCopyEnabled = raw.richCopyEnabled
+  if (typeof raw.tableCsvEnabled === 'boolean') out.tableCsvEnabled = raw.tableCsvEnabled
   return out
 }
 
@@ -311,13 +336,69 @@ export function sanitizeWatchdogPrefs(raw) {
 
 export const DEFAULT_LAYOUT_PREFS = {
   hubMode: false,
+  frecencyEnabled: true,
+  draftVaultEnabled: true,
+  tokenEstimateEnabled: true,
+  keepAwakeWhileRunning: false,
+  keepAwakeDisplay: false,
 }
 
 export function sanitizeLayoutPrefs(raw) {
   const out = { ...DEFAULT_LAYOUT_PREFS }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
   if (typeof raw.hubMode === 'boolean') out.hubMode = raw.hubMode
+  if (typeof raw.frecencyEnabled === 'boolean') out.frecencyEnabled = raw.frecencyEnabled
+  if (typeof raw.draftVaultEnabled === 'boolean') out.draftVaultEnabled = raw.draftVaultEnabled
+  if (typeof raw.tokenEstimateEnabled === 'boolean') out.tokenEstimateEnabled = raw.tokenEstimateEnabled
+  if (typeof raw.keepAwakeWhileRunning === 'boolean') out.keepAwakeWhileRunning = raw.keepAwakeWhileRunning
+  if (typeof raw.keepAwakeDisplay === 'boolean') out.keepAwakeDisplay = raw.keepAwakeDisplay
   return out
+}
+
+export function sanitizeHubFrecency(raw) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+  const entries = []
+  for (const [id, item] of Object.entries(raw)) {
+    if (!id || typeof item !== 'object' || item === null) continue
+    const count = Number(item.count)
+    const lastUsedAt = Number(item.lastUsedAt)
+    if (!Number.isFinite(count) || count <= 0 || !Number.isFinite(lastUsedAt) || lastUsedAt <= 0) continue
+    entries.push([id.slice(0, 80), { count: Math.min(9999, Math.round(count)), lastUsedAt: Math.round(lastUsedAt) }])
+  }
+  entries.sort((a, b) => b[1].lastUsedAt - a[1].lastUsedAt)
+  return Object.fromEntries(entries.slice(0, 64))
+}
+
+export const hubFrecencyStore = createSimplePersistedStore(
+  HUB_FRECENCY_KEY,
+  {},
+  sanitizeHubFrecency,
+)
+
+export function recordHubCommandUsage(commandId, now = Date.now()) {
+  const id = String(commandId || '').trim()
+  if (!id) return
+  const cur = hubFrecencyStore.getSnapshot().value
+  const prev = cur[id]
+  hubFrecencyStore.set({
+    [id]: {
+      count: (prev?.count ?? 0) + 1,
+      lastUsedAt: Math.round(now),
+    },
+  })
+}
+
+export function clearHubFrecency() {
+  hubFrecencyStore.reset()
+}
+
+export function useHubFrecency() {
+  const [value, setValue] = useState(() => hubFrecencyStore.getSnapshot().value)
+  useEffect(() => {
+    setValue(hubFrecencyStore.getSnapshot().value)
+    return hubFrecencyStore.subscribe(() => setValue(hubFrecencyStore.getSnapshot().value))
+  }, [])
+  return value
 }
 
 export const DEFAULT_SNIPPETS = [
@@ -393,8 +474,13 @@ function createSimplePersistedStore(key, defaults, sanitize) {
   const commit = next => {
     snapshot = { value: next }
     writeStorageJson(key, next)
+    broadcastConfigChange(key)
     for (const listener of listeners) listener()
   }
+  subscribeConfigSync(key, () => {
+    snapshot = { value: sanitize(readStorageJson(key)) }
+    for (const listener of [...listeners]) listener()
+  })
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {
@@ -431,10 +517,81 @@ export const layoutPrefsStore = createSimplePersistedStore(
   DEFAULT_LAYOUT_PREFS,
   sanitizeLayoutPrefs,
 )
+export const REMOTE_NOTIFY_PROVIDERS = [
+  { id: 'bark', label: 'Bark (iOS)' },
+  { id: 'feishu', label: '飞书机器人' },
+  { id: 'dingtalk', label: '钉钉机器人' },
+  { id: 'wecom', label: '企业微信' },
+  { id: 'telegram', label: 'Telegram Bot' },
+  { id: 'ntfy', label: 'ntfy' },
+  { id: 'webhook', label: '通用 Webhook' },
+]
+
+export const DEFAULT_REMOTE_NOTIFY_PREFS = {
+  provider: 'bark',
+  url: '',
+  key: '',
+  secret: '',
+  botToken: '',
+  chatId: '',
+  topic: '',
+  token: '',
+  group: 'DSH PowerToys',
+  sound: '',
+  onlyWhenHidden: true,
+  notifyOnComplete: true,
+  notifyOnApproval: true,
+  notifyOnWatchdog: true,
+  minDurationSec: 20,
+  cooldownSec: 15,
+  privacyMode: 'title-only',
+}
+
+export function sanitizeRemoteNotifyPrefs(raw) {
+  const out = { ...DEFAULT_REMOTE_NOTIFY_PREFS }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
+  const validProviders = new Set(REMOTE_NOTIFY_PROVIDERS.map(p => p.id))
+  if (typeof raw.provider === 'string' && validProviders.has(raw.provider)) out.provider = raw.provider
+  for (const field of ['url', 'key', 'secret', 'botToken', 'chatId', 'topic', 'token', 'group', 'sound']) {
+    if (typeof raw[field] === 'string') out[field] = raw[field].trim().slice(0, 512)
+  }
+  for (const flag of ['onlyWhenHidden', 'notifyOnComplete', 'notifyOnApproval', 'notifyOnWatchdog']) {
+    if (typeof raw[flag] === 'boolean') out[flag] = raw[flag]
+  }
+  if (Number.isFinite(raw.minDurationSec)) {
+    out.minDurationSec = Math.max(0, Math.min(600, Math.round(raw.minDurationSec)))
+  }
+  if (Number.isFinite(raw.cooldownSec)) {
+    out.cooldownSec = Math.max(0, Math.min(300, Math.round(raw.cooldownSec)))
+  }
+  if (raw.privacyMode === 'title-only' || raw.privacyMode === 'with-summary') {
+    out.privacyMode = raw.privacyMode
+  }
+  return out
+}
+
+export function redactRemoteNotifySecrets(prefs) {
+  const clean = sanitizeRemoteNotifyPrefs(prefs)
+  return {
+    ...clean,
+    url: '',
+    key: '',
+    secret: '',
+    botToken: '',
+    chatId: '',
+    token: '',
+  }
+}
+
 export const remindersPrefsStore = createSimplePersistedStore(
   REMINDERS_PREFS_KEY,
   DEFAULT_REMINDERS_PREFS,
   sanitizeRemindersPrefs,
+)
+export const remoteNotifyStore = createSimplePersistedStore(
+  REMOTE_NOTIFY_PREFS_KEY,
+  DEFAULT_REMOTE_NOTIFY_PREFS,
+  sanitizeRemoteNotifyPrefs,
 )
 
 function createArrayPersistedStore(key, defaultFactory, sanitize) {
@@ -445,8 +602,14 @@ function createArrayPersistedStore(key, defaultFactory, sanitize) {
     const clean = sanitize(next)
     snapshot = { value: clean }
     writeStorageJson(key, clean)
+    broadcastConfigChange(key)
     for (const listener of listeners) listener()
   }
+  subscribeConfigSync(key, () => {
+    const raw = readStorageJson(key)
+    snapshot = { value: raw === null ? defaultFactory() : sanitize(raw) }
+    for (const listener of [...listeners]) listener()
+  })
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {
@@ -605,6 +768,13 @@ export function useRemindersPrefs() {
   return snapshot.value
 }
 
+/** Subscribe a component to multi-channel mobile remote push preferences. */
+export function useRemoteNotifyPrefs() {
+  const [snapshot, setSnapshot] = useState(() => remoteNotifyStore.getSnapshot())
+  useEffect(() => remoteNotifyStore.subscribe(() => setSnapshot(remoteNotifyStore.getSnapshot())), [])
+  return snapshot.value
+}
+
 /**
  * Built-in one-click configuration presets.
  */
@@ -667,12 +837,17 @@ export function applyConfigPreset(presetId) {
 
 /**
  * Export all persisted PowerToys preferences as a versioned JSON document.
+ * By default (`includeSecrets: false`), remote push webhook URLs and secrets
+ * are stripped so exported presets can be shared safely.
  */
-export function exportAllConfig(now = Date.now()) {
+export function exportAllConfig(now = Date.now(), options = {}) {
+  const includeSecrets = options?.includeSecrets === true
+  const remoteRaw = remoteNotifyStore.getSnapshot().value
   return {
     plugin: 'dsh-powertoys',
     schemaVersion: CONFIG_SCHEMA_VERSION,
     exportedAt: new Date(now).toISOString(),
+    secretsRedacted: !includeSecrets,
     data: {
       features: { ...featureStore.getSnapshot().value },
       notify: { ...notifyStore.getSnapshot().value },
@@ -681,6 +856,7 @@ export function exportAllConfig(now = Date.now()) {
       watchdogPrefs: { ...watchdogPrefsStore.getSnapshot().value },
       layoutPrefs: { ...layoutPrefsStore.getSnapshot().value },
       remindersPrefs: { ...remindersPrefsStore.getSnapshot().value },
+      remoteNotifyPrefs: includeSecrets ? { ...remoteRaw } : redactRemoteNotifySecrets(remoteRaw),
       snippets: snippetsStore.getSnapshot().value.map(item => ({ ...item })),
       bookmarks: [...bookmarksStore.getSnapshot().value],
     },
@@ -743,6 +919,20 @@ export function importAllConfig(rawInput) {
     remindersPrefsStore.set(data.remindersPrefs)
     importedKeys.push('remindersPrefs')
   }
+  if (data.remoteNotifyPrefs && typeof data.remoteNotifyPrefs === 'object' && !Array.isArray(data.remoteNotifyPrefs)) {
+    // Preserve existing local secrets when importing a redacted backup
+    const prev = remoteNotifyStore.getSnapshot().value
+    const incoming = { ...data.remoteNotifyPrefs }
+    if (parsed.secretsRedacted === true) {
+      for (const secretField of ['url', 'key', 'secret', 'botToken', 'chatId', 'token']) {
+        if (!incoming[secretField] && prev[secretField]) {
+          incoming[secretField] = prev[secretField]
+        }
+      }
+    }
+    remoteNotifyStore.set(incoming)
+    importedKeys.push('remoteNotifyPrefs')
+  }
   if (Array.isArray(data.snippets)) {
     rawSnippetsStore.replace(data.snippets)
     importedKeys.push('snippets')
@@ -766,6 +956,7 @@ export function resetAllConfig() {
   watchdogPrefsStore.reset()
   layoutPrefsStore.reset()
   remindersPrefsStore.reset()
+  remoteNotifyStore.reset()
   snippetsStore.reset()
   bookmarksStore.reset()
   // One-shot intents are not persisted, but "恢复默认" must also drop an

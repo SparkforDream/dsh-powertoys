@@ -21,6 +21,7 @@ import {
   useHubMode,
 } from '../stores/config.js'
 import { useSlotConcealed } from '../stores/hub-bridge.js'
+import { copyActiveConversationRichText, useTableCsvEnhancer } from './content-tools.js'
 
 /* ---------------- ⑦ export markdown ---------------- */
 
@@ -222,6 +223,8 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
   const closeMenu = useCallback(() => {
     setOpen(false)
   }, [])
+
+  useTableCsvEnhancer(enabled && prefs.tableCsvEnabled !== false)
 
   useEffect(() => {
     if (!enabled && open) setOpen(false)
@@ -538,6 +541,27 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
               onClick: () => runAction('copy'),
             }, busy === 'copy' ? '复制中…' : '复制内容'),
           ),
+          prefs.richCopyEnabled !== false
+            ? React.createElement('div', { className: 'dsh-powertoys-export-actions', style: { marginTop: '6px' } },
+                React.createElement('button', {
+                  type: 'button',
+                  className: 'dsh-powertoys-alarm-btn',
+                  'data-secondary': 'true',
+                  'data-powertoys-export-action': 'copy-rich',
+                  disabled: busy !== '',
+                  style: { width: '100%' },
+                  onClick: async () => {
+                    setBusy('rich')
+                    try {
+                      const res = await copyActiveConversationRichText()
+                      setStatus({ tone: res.ok ? 'ok' : 'warn', text: res.message })
+                    } finally {
+                      setBusy('')
+                    }
+                  },
+                }, busy === 'rich' ? '复制富文本中…' : '复制富文本（飞书 / Word / Notion）'),
+              )
+            : null,
           status.text !== ''
             ? React.createElement('div', {
                 className: 'dsh-powertoys-menu-status',

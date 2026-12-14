@@ -26,7 +26,7 @@
 
 ### 1. 模块化架构与无损配置迁移
 
-- `lib/client.js` 由 `src/client/**` 通过零依赖脚本 `scripts/build-client.mjs` 生成，以 `id: 'dsh-powertoys'` 加载，通过声明式 `MODULES` 注册表定义十一个可独立开关的模块：`duration`、`explorer`、`find`、`exportMd`、`reload`、`alert`、`turnEnd`、`watchdog`、`snippets`、`commandPalette`、`reminders`。
+- `lib/client.js` 由 `src/client/**` 通过零依赖脚本 `scripts/build-client.mjs` 生成，以 `id: 'dsh-powertoys'` 加载，通过声明式 `MODULES` 注册表定义十二个可独立开关的模块：`duration`、`explorer`、`find`、`exportMd`、`reload`、`alert`、`turnEnd`、`watchdog`、`snippets`、`commandPalette`、`reminders`、`remoteNotify`。
 - 设置页注册于 `settings.section`（`id: 'powertoys'`，标签 `'DSH PowerToys'`），所有模块开关即时生效，无需刷新页面。
 - 存储键名与迁移策略：
   - 模块开关：`localStorage['dsh-powertoys:features']`（首次加载若不存在则自动从旧键 `dsh-workbench:features` 迁移并落盘）。
@@ -95,21 +95,27 @@ node "<DSH安装目录>\resources\app\dsh\node_modules\@deepseek-ai\dsh\lib\bin.
 lib/
   index.js                     # 宿主总入口（Cordis 注册）
   host/
+    auth.js                    # 统一宿主双轨鉴权守卫（兼容 DSH 0.3.0+ peer/admit 与 0.2.x）
     stats-projection.js        # powertoysStats 会话事件折叠投影
     shutdown.js                # /powertoys/shutdown 鉴权路由与安全护栏
+    keep-awake.js              # /powertoys/keep-awake 长任务防休眠保活锁
     lifecycle.js               # /powertoys/lifecycle 重启/关闭（脚本宿主 + WMI 辅助进程）
-    capabilities.js            # 环境能力探测与诊断路由
-    search.js                  # /powertoys/search 跨会话全文搜索
+    capabilities.js            # /powertoys/diagnostics 环境能力探测与只读诊断路由
+    search.js                  # /powertoys/search 跨会话异步并发全文搜索
     taskbar-badge.js           # /powertoys/badge 任务栏提醒圆点
+    remote-notify.js           # /powertoys/remote-notify 手机远程推送（7 通道）
+    stats-summary.js           # /powertoys/stats-summary 跨会话 7 日效率总览
     export-md.js / updater.js / watchdog.js / watchdog-detector.js
-  client.js                    # [自动生成] DSH 浏览器端单文件 bundle
+  client.js                    # [自动生成] DSH 浏览器端单文件 bundle（30 模块）
 src/client/
   react.js                     # React 运行时桥接
-  constants.js                 # 常量、Slot IDs、存储键、MODULES 注册表
+  constants.js                 # 常量、Slot IDs、存储键、MODULES 注册表与精准搜索匹配器
   format.js / styles.js / icons.js / audio.js
+  components/                  # error-boundary.js（槽位崩溃隔离）, layout-stage.js
+  utils/                       # tab-sync.js（Web Locks 选主与 BroadcastChannel 热同步）
   stores/                      # config.js（持久化）, turn-end.js（非持久化）, notify-bus.js, hub-bridge.js
-  modules/                     # duration / explorer / find / export-md / reload / alert / turn-end / watchdog / snippets / hub / reminders / layout-flight
-  settings.js / index.js       # 设置页与主装配
+  modules/                     # duration / explorer / find / export-md / reload / alert / turn-end / watchdog / snippets / composer-assist / content-tools / hub / reminders / layout-flight / remote-notify
+  settings.js / index.js       # 设置页（Settings 2.0）与主装配
 ```
 
 新增模块只需 4 步：
@@ -123,8 +129,13 @@ src/client/
 | 脚本 | 作用 |
 |---|---|
 | `test/client-build.mjs` | 校验全部源码/宿主文件语法、`lib/client.js` 与 `src/client/**` 逐字节一致，及纯 ESM 模块直接导入单测 |
-| `test/capabilities.mjs` | 脚本宿主探针（真实子进程）、路径解析、重启路由在脚本宿主不可用时返回 409 而非假成功、诊断路由只读 |
+| `test/capabilities.mjs` | 脚本宿主探针（真实子进程）、路径解析、重启路由在脚本宿主不可用 / WMI 子进程被拦截时分别返回 409 `script-host-unavailable` / `wmi-spawn-blocked` 而非假成功、探针缺 `wmi` 字段时跳过检查、诊断路由只读 |
+| `test/probe-encoding.mjs` | ASCII / 中文 / 中文+空格+全角三类临时目录下探针都必须通过，且解释器缺失仍应失败 |
 | `test/v090-features.mjs` | 跨会话搜索（冷 `.zstd` 日志、多命中 `matches[]`、敏感信息脱敏）、配置导入导出与预设 |
+| `test/v100-remote-notify.mjs` / `test/v100-stats-summary.mjs` | 远程推送 7 通道请求构造、加签与路由；7 日效率总览聚合与路由 |
+| `test/v100-t0-foundation.mjs` / `test/v100-t1-pack.mjs` | T0 异步 Zstd / Web Locks 选主 / ErrorBoundary；T1 HTML 2.0 / Frecency / CSV / 双格式拷贝 / 草稿箱 / Token 估算 |
+| `test/v100-dsh030-compat.mjs` / `test/v100-keep-awake.mjs` | DSH 0.3.0+ 与 0.2.x 双轨鉴权及全路由契约；长任务防休眠生命周期、设置页精准搜索匹配器 |
+| `scripts/host-compat-audit.mjs` (`npm run audit:host`) | 面向本机真实 DSH 安装包的四层纯只读兼容性审查（ASAR 契约 / 真实回环 HTTP+SSE / 真实磁盘会话回放 / 静态防回归） |
 | `test/watchdog-detector.mjs` / `test/watchdog-route.mjs` | 看门狗检测算法（完整参数签名、跨步重复）与路由 |
 | `test/hub-and-snippets.mjs` / `test/export-md-route.mjs` / `test/update-route.mjs` | 总控台与提示词库、导出路由、自更新路由 |
 | `test/replay.mjs <jsonl>` | 插件折叠 vs 独立重算，逐字段对账 |
@@ -173,15 +184,25 @@ writeFileSync('out.jsonl', zlib.zstdDecompressSync(readFileSync(process.argv[1])
 - 查找的「当前会话」范围只覆盖已加载到 DOM 的消息；跨会话搜索命中后由前端自动翻载历史再定位，超长会话最多翻 45 页。
 - DSH 历史按尾到头分页，没有「围绕某条消息载入」的接口，因此深层跳转要等占位「正在读取会话」消失。
 
-## 七、跨会话搜索与一键定位（0.9.0）
+## 七、跨会话搜索与一键定位（0.9.0+）
 
-- **宿主侧**：`lib/host/search.js` 按五步合并结果：① DSH 原生 `sessionQuery` 的正文索引；② 会话标题匹配；③ 内存中存活会话的逐条扫描（补 CJK 子串与最新轮次）；④ 磁盘 `.jsonl.zstd` / `.jsonl` 冷会话扫描（多帧解压，按 mtime 缓存，排除 `origin: subagent`）；⑤ 对缺少 `matchSeq` / `matches[]` 的命中用磁盘数据补全。每个会话最多返回 12 处命中 `matches: [{ seq, turn, role, snippet, anchorPhrase }]` 与 `matchCount`；片段输出前对 `sk-*`、`gh*_`、`npm_*`、`AKIA*`、`Bearer` 等敏感串脱敏为 `[已脱敏]`。日志文件名不再写死（`pickSessionLogFile`），适应 DSH 升级后的版本号变化。
+- **宿主侧**：`lib/host/search.js` 按五步合并结果：① DSH 原生 `sessionQuery` 的正文索引；② 会话标题匹配；③ 内存中存活会话的逐条扫描（补 CJK 子串与最新轮次）；④ 磁盘 `.jsonl.zstd` / `.jsonl` 冷会话扫描（多帧解压，按 mtime 缓存，排除 `origin: subagent`）；⑤ 对缺少 `matchSeq` / `matches[]` 的命中用磁盘数据补全。每个会话最多返回 12 处命中 `matches: [{ seq, turn, role, snippet, anchorPhrase }]` 与 `matchCount`；片段输出前对敏感串脱敏为 `[已脱敏]`。日志文件名由 `pickSessionLogFile` 动态选取。
 - **前端侧**：点击命中后切换会话，等待占位消失、再用 `sessions` 服务的 `loadThrough(seq)` / `loadOlder()` 翻载历史，按 `anchorPhrase` 定位并高亮。`sessions` 通过可选子注入获取，不阻塞插件激活。
 
-## 八、跑在陬生环境里的健壮性设计（0.9.0）
+## 八、陌生环境健壮性设计（0.9.0+）
 
-- **服务读取**：`getService(name)` 优先 `ctx.get(name)`，退化为带 try/catch 的直接读取，避免 Cordis 「`cannot get property without inject`」异常被 React 事件处理吞掉。跳转会话入口 `openWorkspaceSession` 失败（服务缺失、无 `openSession`/`open`、调用抛错）时弹出可见提示并写控制台，看门狗按钮、系统通知点击、完成/待确认通知共用该入口。
-- **故障隔离**：路由用 `registerIsolated` 注册，槽位用 `injectSlot` 注入，一个功能失败不会拖垮整个插件。
-- **重启/关闭**：执行前用 `probeWsh` 真跑一次脚本宿主，并检测 `wscript → WMI Win32_Process.Create → wscript` 链路，不可用分别返回 409 `script-host-unavailable` / `wmi-spawn-blocked`；`spawnChecked` 观察退出码，非零返回 500。重启时优先通过任务栏固定的、指向 DSH 的快捷方式启动，尽力使新窗口沿用固定图标身份（未在多机验证）。
-- **看门狗**：工具签名用完整参数哈希，跨步重复才算循环，同 step 的并行扇出不计重复；SSE 断线后回落轮询。
-- **导出**：读事件抛错时明确标注截断位置，不再把半截当完整导出。
+- **服务读取**：`getService(name)` 优先 `ctx.get(name)`，退化为带 try/catch 的直接读取，避免 Cordis 未注入属性异常被 React 事件处理吞掉。跳转会话入口 `openWorkspaceSession` 失败时弹出可见提示（自动去重不重叠）并写控制台警告。
+- **故障隔离**：路由用 `registerIsolated` 注册，槽位用 `injectSlot` 注入，单个功能异常不会拖垮整个插件。
+- **重启/关闭**：执行前用 `probeWsh` 真跑一次脚本宿主（`\uXXXX` 转义兼容中文用户名路径），并检测 `wscript → WMI Win32_Process.Create → wscript` 链路，不可用分别返回 409 `script-host-unavailable` / `wmi-spawn-blocked`；`spawnChecked` 观察退出码，非零返回 500。重启时优先通过任务栏固定的、指向 DSH 的快捷方式启动（未在多机验证）。
+- **看门狗与导出**：工具签名用完整参数哈希，跨步重复才算循环，SSE 断线后回落轮询；导出读事件抛错时明确标注截断位置。
+
+## 九、`v1.0.0` 增量（远程推送、7 日总览、长任务防休眠、Settings 2.0 与 DSH 0.3.0 适配）
+
+- **手机远程推送**：宿主 `lib/host/remote-notify.js` 注册 `/powertoys/remote-notify`，把 `notifyBus` 的 `turn-completed` / `approval-needed` / `watchdog-alert` 转成 Bark、飞书（HMAC-SHA256 加签）、钉钉（SEC 加签）、企业微信、Telegram、ntfy 与通用 Webhook 请求，带 8 秒超时熔断与最近 15 条投递回执；前端 `src/client/modules/remote-notify.js` 负责「仅后台推送」闸门、最短耗时门槛（审批与看门狗免阈值）、15 秒同会话冷却与脱敏开关。凭据只存本机 `localStorage`，配置导出默认剥离并标记 `secretsRedacted`。
+- **7 日效率总览**：`lib/host/stats-summary.js` 提供 `GET /powertoys/stats-summary?days=7`，按 mtime 缓存 + 多帧 Zstd 解压聚合跨会话时长（排除子代理），逐文件让出事件循环以免阻塞同进程的其他路由；前端复用顶栏耗时胶囊，在「本会话 / 7 日总览」间切换并渲染纯 SVG 柱状图与 Top 5 会话，不新增按钮。
+- **长任务防休眠保活锁**：`lib/host/keep-awake.js` 提供 `GET/POST /powertoys/keep-awake`（Windows 经零黑窗 `csc.exe` Win32 `SetThreadExecutionState` 助手、失败自动回退隐藏 PowerShell，macOS 经 `caffeinate`，带 `DSH_POWERTOYS_NO_KEEP_AWAKE=1` 干跑开关）；前端在输入框提供独立咖啡杯开关（不触发关机待命），仅在有会话运行期间由 Leader 窗口保活，全部跑完或触发预定睡眠/关机前立刻释放。
+- **DSH `0.3.0-rc.2` 双向兼容**：新增 `lib/host/auth.js` 统一适配 `0.3.0+` `webServer` 的 `auth: 'required'` + `peer.principal.kind === 'owner'`、`connection.admit(req)` 与 `0.2.x` `connection.requestRejection(req)`；前端适配 Lexical `[data-composer-input]` 与 `projectionValues.workingDirectory`。
+- **Settings 2.0**：设置页顶部精准关键词过滤（仅匹配标题与显式 `keywords`，不误命中简介旁白，非标题命中附带 `含：<关键词>` 提示）、5 枚语义分类胶囊与一键展开/折叠全部模块详情；「一键健康自检」并发探测全部 8 条核心 Host 路由（含 `keep-awake` 与 `diagnostics`）的响应与耗时，并检测 CSS 高亮 API 与系统通知权限，可复制诊断报告。「插件更新」卡片仍锁死在作者徽标正上方。
+- **T0/T1 底座与效率六件套**：Web Locks 多窗口选主 + `BroadcastChannel` 热同步、`StaticRange` + `TreeWalker` 查找缓存、全槽位 React `ErrorBoundary` 崩溃隔离；离线 HTML 导出 2.0、Hub Frecency 排序、表格 BOM CSV 导出、双格式富文本拷贝、按会话隔离草稿箱与中英代码 Token 估算。
+- **配置 Schema v2**：完整兼容导入 `Schema v1` 备份；导出默认剥离全部远程推送 URL / Token / Secret，导入脱敏备份时保留本机已有凭据。
+- **提示条与跳转入口**：`showPowertoysNotice` 在插入新提示前先移除页面上已有的 `[data-powertoys-notice]` 元素并清掉上一次定时器，连续失败只替换文案而不叠出两个固定定位 div；`openWorkspaceSession` 不再返回无人消费的 `{ ok, reason }`，改为 `void`，可见提示、`console.warn`、`openSession` 回退 `open` 与 `try/catch` 全部保留。

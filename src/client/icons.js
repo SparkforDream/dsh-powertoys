@@ -63,6 +63,20 @@ export function PowerIcon() {
   )
 }
 
+/** Coffee-cup glyph for the independent long-task keep-awake composer toggle. */
+export function KeepAwakeIcon() {
+  return React.createElement('svg', {
+    width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.35,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+  },
+    React.createElement('path', { d: 'M5.2 2.2c0 .9-.7 1.1-.7 1.9' }),
+    React.createElement('path', { d: 'M8.4 2.2c0 .9-.7 1.1-.7 1.9' }),
+    React.createElement('path', { d: 'M2.6 6h8.2v4a3.6 3.6 0 0 1-3.6 3.6H6.2A3.6 3.6 0 0 1 2.6 10V6Z' }),
+    React.createElement('path', { d: 'M10.8 7h1.4a1.6 1.6 0 0 1 0 3.2h-1.4' }),
+  )
+}
+
 /** Dual-arrow restart glyph for the "重启 DSH" menu item. */
 export function RestartIcon() {
   return React.createElement('svg', {

@@ -17,6 +17,7 @@ import {
   HUB_OVERLAY_ID,
   RELOAD_ID,
   REMINDERS_ID,
+  REMOTE_NOTIFY_ID,
   TURNEND_ID,
   WATCHDOG_ID,
 } from './constants.js'
@@ -33,26 +34,59 @@ import { TurnEndComposerControls, TurnEndRuntime } from './modules/turn-end.js'
 import { WatchdogOverlay } from './modules/watchdog.js'
 import { SnippetsComposerButton } from './modules/snippets.js'
 import { RemindersRuntime } from './modules/reminders.js'
+import { RemoteNotifyRuntime } from './modules/remote-notify.js'
 import { CommandHubModal, HubComposerButton, SessionHeaderBridge, scope_onHubKeydown } from './modules/hub.js'
 import { LayoutFlightOverlay } from './modules/layout-flight.js'
+import { withSlotErrorBoundary } from './components/error-boundary.js'
 import { PowerToysSettings } from './settings.js'
+
+/**
+ * Timer of the currently visible notice, so a new message can retire the old
+ * one instead of stacking a second fixed-position div on top of it.
+ */
+let noticeTimer = null
 
 /**
  * Show a short visible notice so a failed action is never silent.
  * Pure DOM, no dependency on any host service (which may be the thing that
  * failed). Falls back to the console when there is no document.
+ *
+ * Only one notice is ever on screen: the previous element (if any) is removed
+ * before the new one is inserted, together with its dismissal timer. Without
+ * that, two failures in quick succession leave two identical fixed divs at
+ * `bottom:32px`, overlapping into an unreadable smear.
+ *
  * @param message - text to show.
  */
 function showPowertoysNotice(message) {
   try {
     if (typeof document === 'undefined' || !document.body) return
+    // Retire the previous notice and its timer first, so a rapid second
+    // failure replaces the message rather than doubling the banner.
+    try {
+      if (noticeTimer !== null) {
+        clearTimeout(noticeTimer)
+        noticeTimer = null
+      }
+      const previous = typeof document.querySelectorAll === 'function'
+        ? document.querySelectorAll('[data-powertoys-notice]')
+        : null
+      if (previous) {
+        for (const stale of Array.from(previous)) {
+          try { stale.remove() } catch { /* already gone */ }
+        }
+      }
+    } catch { /* a hostile DOM must not block the new notice */ }
     const el = document.createElement('div')
     el.setAttribute('data-powertoys-notice', 'true')
     el.setAttribute('role', 'alert')
     el.textContent = `PowerToys：${String(message).slice(0, 300)}`
     el.style.cssText = 'position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:2147483000;max-width:min(560px,86vw);padding:10px 16px;border-radius:10px;background:#3b1d1d;color:#ffd9d9;border:1px solid #a94442;font:13px/1.5 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35)'
     document.body.appendChild(el)
-    setTimeout(() => { try { el.remove() } catch { /* gone */ } }, 6000)
+    noticeTimer = setTimeout(() => {
+      noticeTimer = null
+      try { el.remove() } catch { /* gone */ }
+    }, 6000)
   } catch { /* never let the notice itself throw */ }
 }
 /**
@@ -125,32 +159,36 @@ export function apply(ctx) {
       console.warn(`[powertoys] 插槽 ${name} 注入失败，该处按钮将不显示，其余功能继续：${String(error?.message ?? error)}`)
     }
   }
+  const registerIsolatedSlot = (spec, component, opts) => ctx.slots.register(
+    spec,
+    withSlotErrorBoundary(spec.id, component, opts),
+  )
   injectSlot('conversation.session.header.utilities', function* () {
     // A fresh id per entry adds a cell beside the shipped utilities rather
     // than replacing one. Ascending order puts explorer left of the badge.
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.session.header.utilities', id: HEADER_BRIDGE_ID, order: 45 },
       SessionHeaderBridge,
     )
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.session.header.utilities', id: EXPLORER_ID, order: 50 },
       ExplorerButton,
     )
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.session.header.utilities', id: BADGE_ID, order: 60 },
       PowerToysBadge,
     )
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.session.header.utilities', id: FIND_ID, order: 70 },
       FindButton,
     )
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.session.header.utilities', id: EXPORT_MD_ID, order: 75 },
       ExportMdButton,
     )
     // Last in the row, so it reads as "and one more thing" rather than
     // competing with the feature buttons.
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.session.header.utilities', id: RELOAD_ID, order: 80 },
       ReloadButton,
     )
@@ -159,8 +197,20 @@ export function apply(ctx) {
   // activation per slot, so two separate calls would race for the same slot
   // instead of adding a second cell to it.
   injectSlot('shell.overlay', function* () {
+    /**
+     * Jump to a workspace session through whatever `uiWorkspace` exposes.
+     *
+     * Every failure path is made visible (notice + console warning); there is
+     * deliberately no return value. It used to return `{ ok, reason }`, but no
+     * caller — the watchdog button, the native-notification click, and the
+     * completion/approval reminders — ever read it, and the reminder paths
+     * `await` this function, so a resolved object only ever looked like a
+     * result nobody consumed.
+     *
+     * @param sessionId - target session id.
+     */
     const openWorkspaceSession = sessionId => {
-      if (!sessionId) return { ok: false, reason: 'no-session-id' }
+      if (!sessionId) return
       const ws = getService('uiWorkspace')
       const opener = typeof ws?.openSession === 'function'
         ? 'openSession'
@@ -169,16 +219,14 @@ export function apply(ctx) {
         const reason = ws ? 'uiWorkspace 服务存在，但没有 openSession 方法（可能被其他插件替换或宿主版本变更）' : '未找到 uiWorkspace 服务（宿主未提供或尚未就绪）'
         console.warn(`[powertoys] 跳转会话失败：${reason}`)
         showPowertoysNotice(`无法跳转到该会话：${reason}`)
-        return { ok: false, reason }
+        return
       }
       try {
         ws[opener](sessionId)
-        return { ok: true }
       } catch (error) {
         const reason = String(error?.message ?? error)
         console.warn(`[powertoys] 跳转会话抛出异常：${reason}`)
         showPowertoysNotice(`跳转会话失败：${reason}`)
-        return { ok: false, reason }
       }
     }
     const resolveSessionTitle = sessionId => {
@@ -267,19 +315,19 @@ export function apply(ctx) {
       getSessionMeta: resolveSessionMeta,
       loadSessionHistory,
     })
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: FIND_BAR_ID },
       FindBarBound,
     )
     // Renders nothing; its job is to keep the alert timer alive frame-wide
     // rather than inside one session view.
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: ALERT_ID },
       AlertRuntime,
     )
     // Same reason, different trigger: this one watches every Session's
     // running flag so a turn ending anywhere rings the reminder.
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: TURNEND_ID },
       TurnEndRuntime,
     )
@@ -288,17 +336,17 @@ export function apply(ctx) {
     const WatchdogBound = () => WatchdogOverlay({
       openSession: openWorkspaceSession,
     })
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: WATCHDOG_ID },
       WatchdogBound,
     )
     // Unified Command Hub palette (always reachable via shortcut or Hub button).
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: HUB_OVERLAY_ID },
       CommandHubModal,
     )
     // Full-screen FLIP paper-box Pack / Burst flight overlay across real UI slots.
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: FLIGHT_OVERLAY_ID },
       LayoutFlightOverlay,
     )
@@ -308,32 +356,38 @@ export function apply(ctx) {
       openSession: openWorkspaceSession,
       getSessionTitle: resolveSessionTitle,
     })
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'shell.overlay', id: REMINDERS_ID },
       RemindersBound,
+    )
+    // Multi-channel mobile remote push subscriber wired onto `notifyBus`.
+    yield registerIsolatedSlot(
+      { name: 'shell.overlay', id: REMOTE_NOTIFY_ID },
+      RemoteNotifyRuntime,
     )
   })
 
   // One activation yielding all composer-bar cells (order keeps TurnEnd, Snippets,
   // and the Hub Box button neatly aligned; in Hub Mode only HubComposerButton renders).
   injectSlot('conversation.input.right', function* () {
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.input.right', id: COMPOSER_TURNEND_ID, order: 50 },
       TurnEndComposerControls,
     )
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.input.right', id: COMPOSER_SNIPPETS_ID, order: 55 },
       SnippetsComposerButton,
     )
-    yield ctx.slots.register(
+    yield registerIsolatedSlot(
       { name: 'conversation.input.right', id: COMPOSER_HUB_ID, order: 60 },
       HubComposerButton,
     )
   })
 
-  injectSlot('settings.section', () => ctx.slots.register(
+  injectSlot('settings.section', () => registerIsolatedSlot(
     { name: 'settings.section', id: 'powertoys', order: 88, label: () => 'DSH PowerToys' },
     PowerToysSettings,
+    { showFallback: true },
   ))
 
   // A rebindable command instead of a raw DOM listener, so the combination

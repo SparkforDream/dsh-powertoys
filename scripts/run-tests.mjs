@@ -21,7 +21,13 @@ const suites = [
   'test/update-route.mjs',
   'test/v090-features.mjs',
   'test/capabilities.mjs',
+  'test/v100-remote-notify.mjs',
+  'test/v100-stats-summary.mjs',
   'test/probe-encoding.mjs',
+  'test/v100-t0-foundation.mjs',
+  'test/v100-t1-pack.mjs',
+  'test/v100-dsh030-compat.mjs',
+  'test/v100-keep-awake.mjs',
 ]
 
 for (const suite of suites) {

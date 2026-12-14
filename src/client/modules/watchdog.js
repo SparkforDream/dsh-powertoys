@@ -13,6 +13,7 @@ import { hostRouteUrl } from '../constants.js'
 import { WatchdogIcon } from '../icons.js'
 import { playAlert } from '../audio.js'
 import { notifyBus } from '../stores/notify-bus.js'
+import { claimCrossTabNotification } from '../utils/tab-sync.js'
 import {
   useFeatureEnabled,
   useNotifyConfig,
@@ -79,6 +80,7 @@ function formatWatchdogTurnStats(turnStats) {
 function fireDesktopNotification(alert, onOpenSession) {
   if (typeof window.Notification !== 'function') return
   if (window.Notification.permission !== 'granted') return
+  if (!claimCrossTabNotification(`watchdog:${alert.sessionId || 'global'}:${alert.id || alert.severity}`, 10000)) return
   try {
     const prefix = alert.severity === 'critical' ? '⚠️ ' : '💭 '
     const body = alert.excerpt

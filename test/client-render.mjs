@@ -711,16 +711,63 @@ const tree = settings.tree
 
 const inputs = find(tree, n => n.type === 'input').map(n => n.props)
 const moduleCheckboxes = inputs.filter(p => p.type === 'checkbox' && p['data-module'] !== undefined)
-const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette', 'reminders']
-check('has one toggle per module', moduleCheckboxes.length, 11)
-check('covers every module id', moduleCheckboxes.map(p => p['data-module']), moduleIds)
-check('all module toggles default to on', moduleCheckboxes.every(p => p.checked === true), true)
+const moduleIds = ['duration', 'explorer', 'find', 'exportMd', 'reload', 'alert', 'turnEnd', 'watchdog', 'snippets', 'commandPalette', 'reminders', 'remoteNotify']
+check('has one toggle per module', moduleCheckboxes.length, 12)
+// Category grouping decides render order, so compare as a set: the intent is
+// coverage, not a fixed sequence.
+check('covers every module id', [...moduleCheckboxes.map(p => p['data-module'])].sort(), [...moduleIds].sort())
+check('core modules default to on and opt-in remoteNotify defaults to off', moduleCheckboxes.every(p => (p['data-module'] === 'remoteNotify' ? p.checked === false : p.checked === true)), true)
 
 const cards = find(tree, n => n.props?.className === 'dsh-powertoys-module')
-check('renders one card per module', cards.length, 11)
+check('renders one card per module', cards.length, 12)
 check('every module card has a title and description', cards.every(card =>
   find(card, n => n.type === 'b').length >= 1 && find(card, n => n.type === 'small').length >= 1,
 ), true)
+
+/* ---- level 2/3/4 navigation: category groups → module cards → detail ---- */
+
+const catGroups = find(tree, n => n.props?.['data-settings-cat-group'] !== undefined)
+check('groups modules under semantic categories (level 2)', catGroups.length, 4)
+check('every category group starts expanded', catGroups.every(g => g.props['data-collapsed'] === 'false'), true)
+check('every category group exposes a collapse control', catGroups.every(g =>
+  find(g, n => n.props?.['data-settings-cat-toggle'] !== undefined).length === 1,
+), true)
+
+// Every module exposes a level-4 expander: the navigation depth is uniform, and
+// the four modules without dedicated settings render an explicit "no options"
+// panel instead of a dead-end.
+const expanders = find(tree, n => n.props?.['data-settings-module-toggle'] !== undefined)
+check('every module exposes a detail expander', expanders.map(e => e.props['data-settings-module-toggle']).sort(), [...moduleIds].sort())
+check('detail panels start open', expanders.every(e => e.props['aria-expanded'] === 'true'), true)
+
+// Collapsing a category hides its cards; expanding restores them.
+{
+  const guardGroup = catGroups.find(g => g.props['data-settings-cat-group'] === 'guard')
+  const guardToggle = find(guardGroup, n => n.props?.['data-settings-cat-toggle'] === 'guard')[0]
+  guardToggle.props.onClick()
+  await flush()
+  const afterCollapse = find(settings.tree, n => n.props?.['data-settings-cat-group'] === 'guard')[0]
+  check('collapsing a category hides its module cards', afterCollapse.props['data-collapsed'], 'true')
+  check('collapsed category keeps no module cards inside', find(afterCollapse, n => n.props?.className === 'dsh-powertoys-module').length, 0)
+  find(afterCollapse, n => n.props?.['data-settings-cat-toggle'] === 'guard')[0].props.onClick()
+  await flush()
+  const afterExpand = find(settings.tree, n => n.props?.['data-settings-cat-group'] === 'guard')[0]
+  check('expanding a category restores its module cards', find(afterExpand, n => n.props?.className === 'dsh-powertoys-module').length > 0, true)
+}
+
+// Collapsing one module hides only that module's detail panel.
+{
+  const findExpander = find(settings.tree, n => n.props?.['data-settings-module-toggle'] === 'find')[0]
+  findExpander.props.onClick()
+  await flush()
+  const after = find(settings.tree, n => n.props?.['data-settings-module-toggle'] === 'find')[0]
+  check('collapsing a module marks its detail closed', after.props['aria-expanded'], 'false')
+  const otherOpen = find(settings.tree, n => n.props?.['data-settings-module-toggle'] !== undefined)
+    .filter(n => n.props['aria-expanded'] === 'true')
+  check('other module detail panels stay open', otherOpen.length, moduleIds.length - 1)
+  find(settings.tree, n => n.props?.['data-settings-module-toggle'] === 'find')[0].props.onClick()
+  await flush()
+}
 
 // The alert module contributes two numeric fields; the turn-end module adds
 // three more (repeat interval, repeat cap, shutdown delay); watchdog adds one (budgetTokens).
@@ -732,7 +779,7 @@ check('interval defaults to 15s', numberInputs[0]?.value, 15)
 check('volume defaults to 60%', inputs.find(p => p.type === 'range')?.value, 0.6)
 
 const selects = find(tree, n => n.type === 'select')
-check('sound, export format, power-action, watchdog sensitivity, and badge size pickers present', selects.length, 5)
+check('sound, export format, power-action, watchdog sensitivity, badge size, remote provider, and privacy pickers present', selects.length, 7)
 const soundSelect = find(find(tree, n => n.props?.['data-module'] === 'alert')[0], n => n.type === 'select')[0]
 check('offers 4 sounds (3 built-in + custom)', soundSelect.children.length, 4)
 const powerSelect = find(tree, n => n.props?.['data-role'] === 'turnend-power-action')[0]
@@ -1019,7 +1066,7 @@ await flush()
 
 const featuresAfterReset = JSON.parse(storage.get('dsh-powertoys:features'))
 const notifyAfterReset = JSON.parse(storage.get('dsh-powertoys:notify'))
-check('reset restores all 5 modules to true', moduleIds.every(id => featuresAfterReset[id] === true), true)
+check('reset restores all modules to defaults', moduleIds.every(id => featuresAfterReset[id] === (id !== 'remoteNotify')), true)
 check('reset restores notify.enabled to true', notifyAfterReset.enabled, true)
 check('reset restores notify.intervalSec to 15', notifyAfterReset.intervalSec, 15)
 check('reset immediately restores mounted components', find(reloadForReset.tree, n => n.type === 'button').length, 1)
@@ -1435,6 +1482,47 @@ console.log('\ncomposer Liquid Glass switches & reload lifecycle menu:')
   await hiberHost.flush()
   check('selecting sleep in composer syncs to Settings dropdown',
     find(panel.tree, n => n.props?.['data-role'] === 'turnend-power-action')[0].props.value, 'sleep')
+  check('power popover no longer buries keep-awake inside shutdown controls',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-keep-awake').length, 0)
+  // Disarm power first so we can verify keep-awake toggles completely independently
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-power-btn')[0].props.onClick()
+  await hiberHost.flush()
+  check('power disarmed before keep-awake test',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-power-btn')[0].props['data-armed'], 'false')
+
+  // (b2) Independent Keep Awake toggle in composer never arms shutdown.
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-keepawake-btn')[0].props.onClick()
+  await hiberHost.flush()
+  check('keep-awake OFF -> ON arms keep-awake button',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-keepawake-btn')[0].props['data-armed'], 'true')
+  check('keep-awake OFF -> ON leaves power/shutdown strictly disarmed',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-power-btn')[0].props['data-armed'], 'false')
+  check('keep-awake OFF -> ON opens dedicated keep-awake popover',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-keepawake-popover').length, 1)
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-keep-awake-display')[0].props.onChange({ target: { checked: true } })
+  await hiberHost.flush()
+  check('keep-awake display toggle syncs to Settings checkbox',
+    find(panel.tree, n => n.props?.['data-role'] === 'turnend-keep-awake-display')[0].props.checked, true)
+  find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-keepawake-btn')[0].props.onClick()
+  await hiberHost.flush()
+  check('keep-awake ON -> OFF disarms keep-awake and closes popover',
+    find(composer.tree, n => n.props?.['data-role'] === 'composer-turnend-keepawake-popover').length, 0)
+
+  // (b3) Settings search ignores description-only noise and explains keyword matches.
+  find(panel.tree, n => n.props?.['data-settings-module-search'] === 'true')[0].props.onChange({ target: { value: '导出' } })
+  await hiberHost.flush()
+  check('Settings search "导出" matches only exportMd card',
+    find(panel.tree, n => n.type === 'section' && n.props?.['data-module']).map(n => n.props['data-module']).join(','), 'exportMd')
+  find(panel.tree, n => n.props?.['data-settings-module-search'] === 'true')[0].props.onChange({ target: { value: '红点' } })
+  await hiberHost.flush()
+  check('Settings search "红点" renders keyword match tag',
+    find(panel.tree, n => n.props?.['data-settings-match-tag'] === 'true').length, 1)
+  find(panel.tree, n => n.props?.['data-settings-module-search'] === 'true')[0].props.onChange({ target: { value: '不存在的模块xyz' } })
+  await hiberHost.flush()
+  check('Settings search with zero hits renders empty state',
+    find(panel.tree, n => n.props?.['data-settings-search-empty'] === 'true').length, 1)
+  find(panel.tree, n => n.props?.['data-settings-module-search'] === 'true')[0].props.onChange({ target: { value: '' } })
+  await hiberHost.flush()
 
   // (c) Reload dropdown in Web mode: restart disabled, quit requires 2-step confirm.
   const webReload = hiberHost.mount(hiberHost.byId['powertoys:reload'].component, {})
@@ -1595,8 +1683,8 @@ console.log('\nlegacy dsh-workbench migration & corrupt storage:')
     'dsh-powertoys:notify': '<<<broken>>>',
   })
   const corruptSettings = corruptHost.mount(corruptHost.byId['powertoys'].component, { close() {} })
-  check('corrupt localStorage degrades cleanly: all 5 modules default on', moduleIds.every(
-    id => getModuleCheckbox(corruptSettings.tree, id).props.checked === true,
+  check('corrupt localStorage degrades cleanly: all modules restore defaults', moduleIds.every(
+    id => getModuleCheckbox(corruptSettings.tree, id).props.checked === (id !== 'remoteNotify'),
   ), true)
   check('corrupt notify degrades cleanly: interval defaults to 15', find(
     corruptSettings.tree, n => n.type === 'input' && n.props.type === 'number',
@@ -1948,10 +2036,12 @@ console.log('\nv0.8.0 Hub Mode, paper-box animation & snippets:')
 
   // Verify config backup/preset card sits above footer, and self-updater card sits strictly below footer and directly above the two author badges
   const rootKids = (settingsView.tree?.children || []).filter(Boolean)
+  const diagCardIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-diagnostics'] === 'true')
   const configCardIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-config-backup'] === 'true')
   const footerIdx = rootKids.findIndex(n => n?.props?.className === 'dsh-powertoys-settings-footer')
   const updaterIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-updater'] === 'true')
   const aboutIdx = rootKids.findIndex(n => n?.props?.['data-powertoys-about'] === 'true')
+  check('settings renders diagnostics card above config backup card', diagCardIdx >= 0 && configCardIdx === diagCardIdx + 1, true)
   check('settings renders config backup/preset card above footer', configCardIdx >= 0 && footerIdx === configCardIdx + 1, true)
   check('settings renders self-updater card directly above author badges', footerIdx >= 0 && updaterIdx === footerIdx + 1 && aboutIdx === updaterIdx + 1, true)
   check('self-updater exposes check & install buttons', Boolean(

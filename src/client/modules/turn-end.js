@@ -6,11 +6,38 @@
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
-import { BellIcon, PowerIcon } from '../icons.js'
+import { BellIcon, KeepAwakeIcon, PowerIcon } from '../icons.js'
 import { playAlert } from '../audio.js'
-import { BUILTIN_SOUNDS, notifyStore, useFeatureEnabled, useHubMode, useNotifyConfig } from '../stores/config.js'
+import {
+  BUILTIN_SOUNDS,
+  layoutPrefsStore,
+  notifyStore,
+  useFeatureEnabled,
+  useHubMode,
+  useLayoutPrefs,
+  useNotifyConfig,
+} from '../stores/config.js'
 import { POWER_ACTION_LABELS, turnEndStore, useTurnEnd } from '../stores/turn-end.js'
 import { useSlotConcealed } from '../stores/hub-bridge.js'
+import { tabSync } from '../utils/tab-sync.js'
+
+/**
+ * Sync the in-memory host keep-awake lock (`/powertoys/keep-awake`).
+ * Non-fatal when the host lacks the route or runs in headless/test mode.
+ */
+export async function syncKeepAwakeOnHost(action, { keepDisplay = false, reason = 'running-session' } = {}) {
+  if (typeof fetch !== 'function') return null
+  try {
+    const res = await fetch(hostRouteUrl('powertoys/keep-awake'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(action === 'release' ? { action: 'release' } : { action, keepDisplay, reason }),
+    })
+    return await res.json().catch(() => null)
+  } catch {
+    return null
+  }
+}
 
 /**
  * Watch one Session's `running` flag and act once when it falls to false.
@@ -213,6 +240,40 @@ export function TurnEndRuntime({ useSessionStatus }) {
     return ids.join('|')
   })
 
+  const layoutPrefs = useLayoutPrefs()
+  const keepAwakeHeldRef = useRef(false)
+
+  // #17 Keep Awake: hold an OS execution-state lock strictly while at least one
+  // session is actively running, and release immediately on idle/toggle/unmount.
+  useEffect(() => {
+    const shouldHold = enabled && layoutPrefs.keepAwakeWhileRunning === true && runningBits !== ''
+    const keepDisplay = layoutPrefs.keepAwakeDisplay === true
+    if (!shouldHold) {
+      if (keepAwakeHeldRef.current) {
+        keepAwakeHeldRef.current = false
+        void syncKeepAwakeOnHost('release')
+      }
+      return undefined
+    }
+    const pulse = () => {
+      if (!tabSync.isLeader()) return
+      keepAwakeHeldRef.current = true
+      void syncKeepAwakeOnHost('acquire', { keepDisplay, reason: 'running-session' })
+    }
+    pulse()
+    const timer = setInterval(pulse, 60_000)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [enabled, runningBits, layoutPrefs.keepAwakeWhileRunning, layoutPrefs.keepAwakeDisplay])
+
+  useEffect(() => () => {
+    if (keepAwakeHeldRef.current) {
+      keepAwakeHeldRef.current = false
+      void syncKeepAwakeOnHost('release')
+    }
+  }, [])
+
   useEffect(() => {
     if (!enabled) {
       runningRef.current = new Map()
@@ -258,7 +319,14 @@ export function TurnEndRuntime({ useSessionStatus }) {
 
     if (state.shutdownArmed) {
       turnEndStore.disarm('shutdown')
-      void requestShutdown(state.shutdownDelaySec, state.powerAction)
+      if (keepAwakeHeldRef.current) {
+        keepAwakeHeldRef.current = false
+        void syncKeepAwakeOnHost('release').finally(() => {
+          void requestShutdown(state.shutdownDelaySec, state.powerAction)
+        })
+      } else {
+        void requestShutdown(state.shutdownDelaySec, state.powerAction)
+      }
     }
     return undefined
   }, [enabled, runningBits, requestShutdown, stopRepeat])
@@ -405,6 +473,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
 export function TurnEndComposerControls() {
   const enabled = useFeatureEnabled('turnEnd')
   const hubMode = useHubMode()
+  const layoutPrefs = useLayoutPrefs()
   const concealed = useSlotConcealed('turnEnd')
   const notifyConfig = useNotifyConfig()
   const { value: turnEnd, busy, shutdown, capabilities } = useTurnEnd()
@@ -456,9 +525,21 @@ export function TurnEndComposerControls() {
     }
   }, [turnEnd.shutdownArmed])
 
+  const onToggleKeepAwake = useCallback(() => {
+    const next = !(layoutPrefs.keepAwakeWhileRunning === true)
+    layoutPrefsStore.set({ keepAwakeWhileRunning: next })
+    if (next) {
+      setOpenPopover('awake')
+    } else {
+      setOpenPopover(prev => (prev === 'awake' ? null : prev))
+    }
+  }, [layoutPrefs.keepAwakeWhileRunning])
+
   if (!enabled || hubMode) return null
 
   const powerLabel = powerActionLabel(turnEnd.powerAction)
+  const keepAwakeOn = layoutPrefs.keepAwakeWhileRunning === true
+  const keepDisplayOn = layoutPrefs.keepAwakeDisplay === true
   const hibernateSupported = capabilities?.hibernate?.supported !== false
   const sleepSupported = capabilities?.sleep?.supported !== false
   const shutdownSupported = capabilities?.shutdown?.supported !== false
@@ -502,6 +583,23 @@ export function TurnEndComposerControls() {
     },
       React.createElement(PowerIcon),
       turnEnd.shutdownArmed ? React.createElement('span', { className: 'dsh-powertoys-composer-dot', 'aria-hidden': 'true' }) : null,
+    ),
+
+    React.createElement('button', {
+      type: 'button',
+      className: 'dsh-powertoys-composer-btn',
+      title: keepAwakeOn
+        ? `长任务运行中防休眠：已开启（${keepDisplayOn ? '同时保持亮屏' : '允许息屏'}，点击关闭）`
+        : '长任务运行中防休眠（点击独立开启，不会触发关机）',
+      'aria-label': '长任务运行中防休眠开关',
+      'aria-pressed': keepAwakeOn ? 'true' : 'false',
+      'data-role': 'composer-turnend-keepawake-btn',
+      'data-armed': keepAwakeOn ? 'true' : 'false',
+      'data-tone': 'awake',
+      onClick: onToggleKeepAwake,
+    },
+      React.createElement(KeepAwakeIcon),
+      keepAwakeOn ? React.createElement('span', { className: 'dsh-powertoys-composer-dot', 'aria-hidden': 'true' }) : null,
     ),
 
     openPopover !== 'alert'
@@ -665,6 +763,46 @@ export function TurnEndComposerControls() {
             disabled: busy === 'cancel',
             onClick: () => { void cancelShutdownOnHost() },
           }, busy === 'cancel' ? '正在取消…' : `立即取消当前${powerActionLabel(shutdown.action)}`),
+      ),
+
+    openPopover !== 'awake'
+      ? null
+      : React.createElement('div', {
+        className: 'dsh-powertoys-glass-popover dsh-powertoys-composer-popover',
+        role: 'dialog',
+        'aria-label': '长任务运行中防休眠设置',
+        'data-role': 'composer-turnend-keepawake-popover',
+      },
+        React.createElement('div', { className: 'dsh-powertoys-glass-head' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '运行中防休眠'),
+          React.createElement('span', { className: 'dsh-powertoys-glass-pill', 'data-tone': 'awake' }, '保活已开启'),
+          React.createElement('button', {
+            type: 'button',
+            className: 'dsh-powertoys-glass-close',
+            'aria-label': '收起面板',
+            onClick: () => setOpenPopover(null),
+          }, '×'),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-row' },
+          React.createElement('span', { className: 'dsh-powertoys-glass-label' }, '同时保持亮屏'),
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              type: 'checkbox',
+              'aria-label': '防休眠时同时保持亮屏',
+              'data-role': 'composer-keep-awake-display',
+              checked: keepDisplayOn,
+              onChange: event => layoutPrefsStore.set({ keepAwakeDisplay: event.target.checked }),
+            }),
+            React.createElement('span', {
+              className: 'dsh-powertoys-switch-track',
+              'aria-hidden': 'true',
+            }),
+          ),
+        ),
+
+        React.createElement('div', { className: 'dsh-powertoys-glass-hint' },
+          '仅在有会话运行时阻止系统自动睡眠，全部跑完后立即释放；独立生效，不会启动任务完成关机。'),
       ),
   )
 }

@@ -19,6 +19,7 @@ import {
 } from '../stores/config.js'
 import { hubBridgeStore } from '../stores/hub-bridge.js'
 import { notifyBus } from '../stores/notify-bus.js'
+import { claimCrossTabNotification } from '../utils/tab-sync.js'
 
 const BADGE_SIZE_DIAMETER = { sm: 14, md: 20, lg: 26 }
 const FAVICON_SIZE_RATIO = { sm: 0.30, md: 0.42, lg: 0.54 }
@@ -437,13 +438,15 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
         level: 'ok',
       })
       if (prefs.systemNotifyEnabled && (!prefs.systemNotifyOnlyHidden || isBg)) {
-        void sendNativeNotification({
-          title: `${title} · 已完成`,
-          body: '本轮输出已完成，点击直达该会话。',
-          sessionId: id,
-          openSession: openSessionRef.current,
-          force: true,
-        })
+        if (claimCrossTabNotification(`toast:done:${id}`, 10000)) {
+          void sendNativeNotification({
+            title: `${title} · 已完成`,
+            body: '本轮输出已完成，点击直达该会话。',
+            sessionId: id,
+            openSession: openSessionRef.current,
+            force: true,
+          })
+        }
       }
     }
 
@@ -459,13 +462,15 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
         level: 'warn',
       })
       if (prefs.systemNotifyEnabled && (!prefs.systemNotifyOnlyHidden || isBg)) {
-        void sendNativeNotification({
-          title: `${title} · 等待确认`,
-          body: '会话正在等待你确认审批或回答提问，点击直达。',
-          sessionId: id,
-          openSession: openSessionRef.current,
-          force: true,
-        })
+        if (claimCrossTabNotification(`toast:pending:${id}`, 10000)) {
+          void sendNativeNotification({
+            title: `${title} · 等待确认`,
+            body: '会话正在等待你确认审批或回答提问，点击直达。',
+            sessionId: id,
+            openSession: openSessionRef.current,
+            force: true,
+          })
+        }
       }
     }
 

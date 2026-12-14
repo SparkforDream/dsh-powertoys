@@ -3,7 +3,7 @@
  * Module ④: Honest AI working duration badge and breakdown popover (`duration`).
  */
 import { React, useEffect, useMemo, useRef, useState } from '../react.js'
-import { PANEL_ID } from '../constants.js'
+import { PANEL_ID, hostRouteUrl } from '../constants.js'
 import { precise, span } from '../format.js'
 import { useFeatureEnabled, useHubMode } from '../stores/config.js'
 import { useSlotConcealed } from '../stores/hub-bridge.js'
@@ -103,6 +103,9 @@ export function PowerToysBadge({ useProjection, useChat }) {
   }, [enabled, openStep === null ? null : openStep.start])
 
   const [open, setOpen] = useState(false)
+  const [tab, setTab] = useState('session')
+  const [globalStats, setGlobalStats] = useState(null)
+  const [globalBusy, setGlobalBusy] = useState(false)
   const anchorRef = useRef(null)
   const panelRef = useRef(null)
   const [pos, setPos] = useState(null)
@@ -113,6 +116,22 @@ export function PowerToysBadge({ useProjection, useChat }) {
   useEffect(() => {
     if (!enabled && open) setOpen(false)
   }, [enabled, open])
+
+  useEffect(() => {
+    if (!enabled || !open || tab !== 'global') return undefined
+    let cancelled = false
+    setGlobalBusy(true)
+    fetch(hostRouteUrl('powertoys/stats-summary?days=7'))
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!cancelled && data && data.ok) setGlobalStats(data)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setGlobalBusy(false)
+      })
+    return () => { cancelled = true }
+  }, [enabled, open, tab])
 
   useEffect(() => {
     if (!enabled || !open) return undefined
@@ -223,6 +242,87 @@ export function PowerToysBadge({ useProjection, useChat }) {
     React.createElement('dd', { key: `v:${label}`, 'data-zero': ms === 0 ? 'true' : 'false' }, precise(ms)),
   ]
 
+  const renderGlobalOverview = () => {
+    if (globalBusy && globalStats === null) {
+      return React.createElement('div', { className: 'dsh-powertoys-note' }, '正在汇总最近 7 天 AI 工作时长…')
+    }
+    if (globalStats === null) {
+      return React.createElement('div', { className: 'dsh-powertoys-note' }, '暂未获取到跨会话统计汇总，请确认已重启 DSH 启用宿主路由。')
+    }
+    const daily = Array.isArray(globalStats.daily) ? globalStats.daily : []
+    const maxMs = Math.max(1, ...daily.map(d => d.workMs || 0))
+    const barW = 28
+    const gap = 10
+    const chartW = Math.max(220, daily.length * (barW + gap))
+    const chartH = 74
+
+    return React.createElement('div', { 'data-powertoys-global-stats': 'true' },
+      React.createElement('dl', { className: 'dsh-powertoys-rows', style: { marginTop: '6px' } },
+        React.createElement('dt', null, '今日活跃'),
+        React.createElement('dd', null, `${span(globalStats.today?.workMs ?? 0)} · ${globalStats.today?.turns ?? 0} 轮`),
+        React.createElement('dt', null, '近 7 天'),
+        React.createElement('dd', null, `${span(globalStats.week?.workMs ?? 0)} · ${globalStats.week?.turns ?? 0} 轮`),
+        React.createElement('dt', null, '历史累计'),
+        React.createElement('dd', null, `${span(globalStats.allTime?.workMs ?? 0)} · ${globalStats.allTime?.sessions ?? 0} 会话`),
+      ),
+      daily.length > 0
+        ? React.createElement('div', { style: { marginTop: '10px' } },
+            React.createElement('div', { className: 'dsh-powertoys-sec' }, '近 7 日 AI 实际工作时长'),
+            React.createElement('svg', {
+              viewBox: `0 0 ${chartW} ${chartH + 18}`,
+              width: '100%',
+              height: 92,
+              role: 'img',
+              'aria-label': '近 7 日 AI 工作时长柱状图',
+            },
+              ...daily.map((d, idx) => {
+                const h = d.workMs > 0 ? Math.max(5, Math.round((d.workMs / maxMs) * chartH)) : 2
+                const x = idx * (barW + gap) + 4
+                const y = chartH - h
+                return React.createElement('g', { key: d.date },
+                  React.createElement('rect', {
+                    x,
+                    y,
+                    width: barW,
+                    height: h,
+                    rx: 5,
+                    fill: d.workMs > 0 ? '#d97706' : 'rgba(148,163,184,0.28)',
+                  }),
+                  React.createElement('text', {
+                    x: x + barW / 2,
+                    y: chartH + 13,
+                    textAnchor: 'middle',
+                    fontSize: '9.5',
+                    fill: 'currentColor',
+                    opacity: 0.68,
+                  }, String(d.date || '').slice(5)),
+                )
+              }),
+            ),
+          )
+        : null,
+      Array.isArray(globalStats.topSessions) && globalStats.topSessions.length > 0
+        ? React.createElement('div', null,
+            React.createElement('div', { className: 'dsh-powertoys-sec' }, '最耗时活跃会话 Top 5'),
+            React.createElement('div', { className: 'dsh-powertoys-tools' },
+              React.createElement('span', { className: 'n', style: { opacity: .5 } }, '会话'),
+              React.createElement('span', { className: 'c' }, '轮次'),
+              React.createElement('span', { className: 't', style: { opacity: .5 } }, '工作时长'),
+              ...globalStats.topSessions.flatMap(s => [
+                React.createElement('span', {
+                  key: `sn:${s.sessionId}`,
+                  className: 'n',
+                  title: `${s.title}${s.workspace ? ` (${s.workspace})` : ''}`,
+                }, s.title),
+                React.createElement('span', { key: `sc:${s.sessionId}`, className: 'c' }, String(s.turns ?? 0)),
+                React.createElement('span', { key: `st:${s.sessionId}`, className: 't' }, span(s.workMs ?? 0)),
+              ]),
+            ),
+          )
+        : null,
+    )
+  }
+
   const panel = React.createElement('div', {
     ref: panelRef,
     id: PANEL_ID,
@@ -232,53 +332,70 @@ export function PowerToysBadge({ useProjection, useChat }) {
     style: pos === null ? { right: 26, top: 56 } : { left: pos.left, top: pos.top },
   },
     React.createElement('div', { className: 'dsh-powertoys-title' },
-      React.createElement('span', null, 'AI 工作时长'),
-      React.createElement('small', null, `${source.turns ?? 0} 轮 · ${source.steps ?? 0} 步`),
+      React.createElement('span', null, tab === 'global' ? 'AI 效率总览' : 'AI 工作时长'),
+      React.createElement('div', { style: { display: 'inline-flex', gap: '4px', alignItems: 'center' } },
+        React.createElement('button', {
+          type: 'button',
+          className: 'dsh-powertoys-outline-filter',
+          'data-active': tab === 'session' ? 'true' : 'false',
+          onClick: () => setTab('session'),
+        }, '本会话'),
+        React.createElement('button', {
+          type: 'button',
+          className: 'dsh-powertoys-outline-filter',
+          'data-active': tab === 'global' ? 'true' : 'false',
+          onClick: () => setTab('global'),
+        }, '7 日总览'),
+      ),
     ),
-    React.createElement('div', { className: 'dsh-powertoys-hero' },
-      React.createElement('b', null, precise(workingMs)),
-      React.createElement('span', null,
-        openStep === null
-          ? '已结束的全部步骤之和，不含等待你审批和回答的时间'
-          : '进行中：已计入当前步骤'),
-    ),
-    React.createElement('dl', { className: 'dsh-powertoys-rows' },
-      [
-        row('模型输出', modelMs, 'step/start → assistant/message'),
-        row('工具执行', toolMs, 'tool/call → tool/result，已减去审批和提问等待'),
-        row('等待你审批', approvalMs, 'approval/asked → approval/decided'),
-        askMs > 0 ? row('等待你回答', askMs, 'ask_user_question 的 tool/call → tool/result') : null,
-        row('步骤总跨度', source.busyMs ?? 0, 'step/start → step/end，含等待'),
-      ].filter(part => part !== null).flat(),
-    ),
-    (approvalMs > 0 || askMs > 0)
-      ? React.createElement('div', { className: 'dsh-powertoys-wait' },
-        `其中 ${precise(approvalMs + askMs)} 是在等你（审批 ${precise(approvalMs)} + 回答 ${precise(askMs)}），已从「工具执行」和「AI 工作时长」里扣除。`)
-      : null,
-    tools.length > 0
-      ? React.createElement('div', null,
-        React.createElement('div', { className: 'dsh-powertoys-sec' }, `工具明细 · ${toolCallsShown} 次`),
-        React.createElement('div', { className: 'dsh-powertoys-tools' },
-          React.createElement('span', { className: 'n', style: { opacity: .5 } }, '名称'),
-          React.createElement('span', { className: 'c' }, '次数'),
-          React.createElement('span', { className: 't', style: { opacity: .5 } }, '总耗时'),
-          ...tools.slice(0, 14).flatMap(({ tool, calls, rawMs, waitMs, execMs }) => [
-            React.createElement('span', {
-              key: `n:${tool}`,
-              className: 'n',
-              title: waitMs > 0
-                ? `${tool}（原始 ${precise(rawMs)}，已扣审批 ${precise(waitMs)}）`
-                : tool,
-            }, tool),
-            React.createElement('span', { key: `c:${tool}`, className: 'c' }, String(calls)),
-            React.createElement('span', { key: `t:${tool}`, className: 't' }, precise(execMs)),
-          ]),
+    tab === 'global'
+      ? renderGlobalOverview()
+      : React.createElement(React.Fragment, null,
+          React.createElement('div', { className: 'dsh-powertoys-hero' },
+            React.createElement('b', null, precise(workingMs)),
+            React.createElement('span', null,
+              openStep === null
+                ? `${source.turns ?? 0} 轮 · ${source.steps ?? 0} 步（不含等待你审批和回答的时间）`
+                : '进行中：已计入当前步骤'),
+          ),
+          React.createElement('dl', { className: 'dsh-powertoys-rows' },
+            [
+              row('模型输出', modelMs, 'step/start → assistant/message'),
+              row('工具执行', toolMs, 'tool/call → tool/result，已减去审批和提问等待'),
+              row('等待你审批', approvalMs, 'approval/asked → approval/decided'),
+              askMs > 0 ? row('等待你回答', askMs, 'ask_user_question 的 tool/call → tool/result') : null,
+              row('步骤总跨度', source.busyMs ?? 0, 'step/start → step/end，含等待'),
+            ].filter(part => part !== null).flat(),
+          ),
+          (approvalMs > 0 || askMs > 0)
+            ? React.createElement('div', { className: 'dsh-powertoys-wait' },
+              `其中 ${precise(approvalMs + askMs)} 是在等你（审批 ${precise(approvalMs)} + 回答 ${precise(askMs)}），已从「工具执行」和「AI 工作时长」里扣除。`)
+            : null,
+          tools.length > 0
+            ? React.createElement('div', null,
+              React.createElement('div', { className: 'dsh-powertoys-sec' }, `工具明细 · ${toolCallsShown} 次`),
+              React.createElement('div', { className: 'dsh-powertoys-tools' },
+                React.createElement('span', { className: 'n', style: { opacity: .5 } }, '名称'),
+                React.createElement('span', { className: 'c' }, '次数'),
+                React.createElement('span', { className: 't', style: { opacity: .5 } }, '总耗时'),
+                ...tools.slice(0, 14).flatMap(({ tool, calls, rawMs, waitMs, execMs }) => [
+                  React.createElement('span', {
+                    key: `n:${tool}`,
+                    className: 'n',
+                    title: waitMs > 0
+                      ? `${tool}（原始 ${precise(rawMs)}，已扣审批 ${precise(waitMs)}）`
+                      : tool,
+                  }, tool),
+                  React.createElement('span', { key: `c:${tool}`, className: 'c' }, String(calls)),
+                  React.createElement('span', { key: `t:${tool}`, className: 't' }, precise(execMs)),
+                ]),
+              ),
+            )
+            : null,
+          React.createElement('div', { className: 'dsh-powertoys-note' },
+            '数字来自宿主对会话日志的整体折叠，翻页、刷新都不改变它。'
+            + '各工具耗时已扣除审批等待。'),
         ),
-      )
-      : null,
-    React.createElement('div', { className: 'dsh-powertoys-note' },
-      '数字来自宿主对会话日志的整体折叠，翻页、刷新都不改变它。'
-      + '各工具耗时已扣除审批等待。'),
   )
 
   return React.createElement(React.Fragment, null, badge, panel)

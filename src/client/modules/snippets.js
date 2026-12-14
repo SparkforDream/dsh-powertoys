@@ -11,8 +11,9 @@
  */
 import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
 import { SnippetIcon } from '../icons.js'
-import { snippetsStore, useFeatureEnabled, useHubMode, useSnippets } from '../stores/config.js'
-import { useSlotConcealed } from '../stores/hub-bridge.js'
+import { snippetsStore, useFeatureEnabled, useHubMode, useLayoutPrefs, useSnippets } from '../stores/config.js'
+import { useHubBridge, useSlotConcealed } from '../stores/hub-bridge.js'
+import { locateComposerInput, useComposerAssist } from './composer-assist.js'
 
 const CURSOR_TOKEN = '{{cursor}}'
 
@@ -29,34 +30,8 @@ export function resolveSnippetText(rawText) {
   return { text: clean, cursorOffset: markerIdx }
 }
 
-/**
- * Locate the active DSH chat composer input while ignoring PowerToys own UI.
- */
-export function findComposerInput(doc = typeof document !== 'undefined' ? document : null) {
-  if (doc === null || typeof doc.querySelectorAll !== 'function') return null
-  const isPowerToysEl = el => typeof el?.closest === 'function' && el.closest('[class*="dsh-powertoys-"]') !== null
-  const isVisible = el => {
-    if (!el) return false
-    if (el.disabled || el.readOnly) return false
-    if (typeof el.getBoundingClientRect === 'function') {
-      const box = el.getBoundingClientRect()
-      if (box.width === 0 && box.height === 0) return false
-    }
-    return true
-  }
-
-  const textareas = Array.from(doc.querySelectorAll('textarea'))
-  for (let i = textareas.length - 1; i >= 0; i -= 1) {
-    const el = textareas[i]
-    if (!isPowerToysEl(el) && isVisible(el)) return el
-  }
-
-  const editables = Array.from(doc.querySelectorAll('[contenteditable="true"]'))
-  for (let i = editables.length - 1; i >= 0; i -= 1) {
-    const el = editables[i]
-    if (!isPowerToysEl(el) && isVisible(el)) return el
-  }
-  return null
+export function findComposerInput(doc) {
+  return locateComposerInput(doc)
 }
 
 /**
@@ -92,8 +67,25 @@ export async function insertTextIntoComposer(rawText, doc = typeof document !== 
         return { ok: true, mode: 'textarea', message: '已插入输入框' }
       }
 
-      // contenteditable editor
+      // contenteditable editor (including DSH 0.3.0+ Lexical `[data-composer-input]`)
       if (doc && typeof doc.execCommand === 'function') {
+        try {
+          const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+            ? window.getSelection()
+            : null
+          const insideTarget = sel && sel.rangeCount > 0
+            && typeof target.contains === 'function'
+            && target.contains(sel.anchorNode)
+          if (sel && !insideTarget && typeof doc.createRange === 'function') {
+            const range = doc.createRange()
+            range.selectNodeContents(target)
+            range.collapse(false)
+            sel.removeAllRanges()
+            sel.addRange(range)
+          }
+        } catch {
+          // Best-effort caret placement for Lexical before execCommand
+        }
         const inserted = doc.execCommand('insertText', false, text)
         if (inserted) return { ok: true, mode: 'contenteditable', message: '已插入输入框' }
       }
@@ -125,8 +117,15 @@ export async function insertTextIntoComposer(rawText, doc = typeof document !== 
 export function SnippetsComposerButton() {
   const enabled = useFeatureEnabled('snippets')
   const hubMode = useHubMode()
+  const layoutPrefs = useLayoutPrefs()
+  const bridge = useHubBridge()
   const concealed = useSlotConcealed('snippets')
   const snippets = useSnippets()
+  const assist = useComposerAssist({
+    sessionId: bridge.sessionId,
+    draftVaultEnabled: layoutPrefs.draftVaultEnabled !== false,
+    tokenEstimateEnabled: layoutPrefs.tokenEstimateEnabled !== false,
+  })
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState('全部')
@@ -200,7 +199,44 @@ export function SnippetsComposerButton() {
     setStatus(`已新增「${created.title}」`)
   }, [draftTitle, draftGroup, draftContent])
 
-  if (!enabled || hubMode) return null
+  const showSnippetBtn = enabled && !hubMode
+  const showAssistPill = Boolean(assist.pillText || assist.restoredNotice)
+  if (!showSnippetBtn && !showAssistPill) return null
+
+  const assistPill = showAssistPill
+    ? React.createElement('span', {
+        className: 'dsh-powertoys-token-pill',
+        'data-powertoys-ui': 'token-pill',
+        'data-warn': assist.metrics.warnLarge ? 'true' : 'false',
+        title: assist.metrics.warnLarge
+          ? '输入体积较大（估算超过 20k Token），建议裁剪日志以防上下文退化'
+          : (assist.metrics.highEntropy ? '含长高熵串，实际 Token 可能高于估算值' : '估算 Token 与字数（中英代码混合启发式，零依赖）'),
+        style: {
+          fontSize: '11px',
+          lineHeight: 1.3,
+          padding: '2px 7px',
+          borderRadius: '999px',
+          whiteSpace: 'nowrap',
+          userSelect: 'none',
+          border: assist.metrics.warnLarge
+            ? '1px solid rgba(245, 158, 11, 0.55)'
+            : '1px solid var(--dsw-alias-border-primary, rgba(128,128,128,.22))',
+          background: assist.metrics.warnLarge
+            ? 'rgba(245, 158, 11, 0.14)'
+            : 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,.1))',
+          color: assist.metrics.warnLarge
+            ? '#f59e0b'
+            : 'var(--dsw-alias-label-secondary, inherit)',
+        },
+      }, assist.restoredNotice ? `${assist.restoredNotice}${assist.pillText ? ` · ${assist.pillText}` : ''}` : assist.pillText)
+    : null
+
+  if (!showSnippetBtn) {
+    return React.createElement('div', {
+      className: 'dsh-powertoys-composer-bar',
+      'data-powertoys-ui': 'composer-assist',
+    }, assistPill)
+  }
 
   return React.createElement('div', {
     ref: wrapRef,
@@ -209,6 +245,7 @@ export function SnippetsComposerButton() {
     'data-pt-flight-id': 'snippets',
     style: concealed ? { visibility: 'hidden' } : undefined,
   },
+    assistPill,
     React.createElement('button', {
       type: 'button',
       className: 'dsh-powertoys-composer-btn',
