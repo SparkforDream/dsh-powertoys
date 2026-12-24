@@ -465,6 +465,33 @@ export const CSS = `
   align-items: center;
   gap: 4px;
 }
+.dsh-powertoys-composer-bar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  line-height: 1;
+  vertical-align: middle;
+}
+/* Unify the alignment of all PowerToys controls mounted in conversation.input.right */
+[class*="dsh-powertoys-composer-"] {
+  vertical-align: middle;
+}
+[data-powertoys-composer-item] .dsh-powertoys-composer-btn {
+  flex: 0 0 auto;
+}
+.dsh-powertoys-composer-divider {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px 0 1px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-border-secondary, rgba(128,128,128,.28)) 82%, transparent);
+  opacity: .75;
+  pointer-events: none;
+}
 .dsh-powertoys-composer-btn {
   position: relative;
   display: inline-flex; align-items: center; justify-content: center;
@@ -1214,6 +1241,41 @@ export const CSS = `
   color: var(--dsw-alias-label-primary, inherit);
   cursor: pointer;
 }
+.dsh-powertoys-glass-action {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.28));
+  background: rgba(128, 128, 128, .12);
+  color: var(--dsw-alias-label-primary, inherit);
+  cursor: pointer;
+}
+.dsh-powertoys-glass-action.is-primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #4f8cff));
+  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #fff));
+}
+.dsh-powertoys-glass-action.is-primary:hover {
+  filter: brightness(1.08);
+}
+.dsh-powertoys-glass-status {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dsh-powertoys-token-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+  pointer-events: auto;
+}
 .dsh-powertoys-snippet-search,
 .dsh-powertoys-snippet-form input,
 .dsh-powertoys-snippet-form textarea,
@@ -1250,6 +1312,99 @@ export const CSS = `
   gap: 5px;
   max-height: 220px;
   overflow-y: auto;
+}
+.dsh-powertoys-snippet-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  border-radius: 9px;
+  transition: opacity .12s;
+}
+.dsh-powertoys-snippet-row[data-dragging="true"],
+.dsh-powertoys-snippet-group-tab[data-dragging="true"] {
+  opacity: .5;
+}
+.dsh-powertoys-snippet-sort {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+.dsh-powertoys-snippet-groups {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.dsh-powertoys-snippet-group-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: 999px;
+  padding: 0 2px 0 0;
+  border: 1px solid transparent;
+  transition: background .12s, border-color .12s;
+}
+.dsh-powertoys-snippet-group-tab[data-dragging="true"] {
+  border-color: rgba(79, 140, 255, .42);
+  background: rgba(79, 140, 255, .12);
+}
+.dsh-powertoys-mini-move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.dsh-powertoys-mini-move:hover:not(:disabled) {
+  background: rgba(128, 128, 128, .18);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.dsh-powertoys-mini-move:disabled {
+  opacity: .28;
+  cursor: default;
+}
+.dsh-powertoys-snippet-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dsh-powertoys-snippet-fill-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+.dsh-powertoys-snippet-fill-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dsh-powertoys-snippet-fill-row input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.28));
+  background: color-mix(in srgb, var(--dsw-alias-bg-secondary, rgba(128,128,128,.1)) 75%, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: inherit;
+}
+.dsh-powertoys-snippet-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .dsh-powertoys-snippet-pick {
   width: 100%;
@@ -1318,6 +1473,15 @@ export const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.dsh-powertoys-snippet-admin-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.dsh-powertoys-snippet-admin-group-chip {
+  pointer-events: none;
 }
 
 /* ---------------- v0.8.0: Unified Hub Button & Liquid Glass Palette ---------------- */

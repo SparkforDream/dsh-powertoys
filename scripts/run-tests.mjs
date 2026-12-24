@@ -28,6 +28,8 @@ const suites = [
   'test/v100-t1-pack.mjs',
   'test/v100-dsh030-compat.mjs',
   'test/v100-keep-awake.mjs',
+  'test/v110-issue1-and-snippets.mjs',
+  'test/v110-batch2-features.mjs',
 ]
 
 for (const suite of suites) {

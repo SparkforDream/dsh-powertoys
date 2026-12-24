@@ -362,6 +362,45 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     }
   }, [busy, resolveExportPayload])
 
+  /**
+   * One-click direct write into the user's Obsidian vault
+   * (`POST /powertoys/export-obsidian`). Requires `exportPrefs.obsidianDir`.
+   */
+  const runObsidianAction = useCallback(async () => {
+    if (busy !== '') return
+    const targetDir = String(prefs.obsidianDir || '').trim()
+    if (targetDir === '') {
+      setStatus({ tone: 'warn', text: '请先在设置页填写 Obsidian 归档目录' })
+      return
+    }
+    const id = String(sessionId ?? '').trim()
+    if (!id) {
+      setStatus({ tone: 'warn', text: '当前会话尚未就绪' })
+      return
+    }
+    setBusy('obsidian')
+    setStatus({ tone: '', text: '' })
+    try {
+      const res = await fetch(hostRouteUrl('powertoys/export-obsidian'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: id, targetDir, title: sessionTitle || undefined }),
+      })
+      const body = await res.json().catch(() => null)
+      if (!res.ok || !body?.ok) {
+        throw new Error(body?.message || body?.error || `直写 Obsidian 失败（HTTP ${res.status}）`)
+      }
+      setStatus({
+        tone: 'ok',
+        text: `已写入 Obsidian：${body.filename || body.filePath || '交接笔记.md'}（${body.filePath || targetDir}）`,
+      })
+    } catch (error) {
+      setStatus({ tone: 'warn', text: error?.message || '直写 Obsidian 失败' })
+    } finally {
+      setBusy('')
+    }
+  }, [busy, sessionId, sessionTitle, prefs.obsidianDir])
+
   if (!enabled || hubMode) return null
 
   const togglePref = key => {
@@ -540,6 +579,17 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
               disabled: busy !== '',
               onClick: () => runAction('copy'),
             }, busy === 'copy' ? '复制中…' : '复制内容'),
+          ),
+          React.createElement('div', { className: 'dsh-powertoys-export-actions', style: { marginTop: '6px' } },
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-alarm-btn',
+              'data-secondary': 'true',
+              'data-powertoys-export-action': 'obsidian',
+              disabled: busy !== '',
+              style: { width: '100%' },
+              onClick: () => { void runObsidianAction() },
+            }, busy === 'obsidian' ? '写入 Obsidian 中…' : '直写 Obsidian 交接笔记'),
           ),
           prefs.richCopyEnabled !== false
             ? React.createElement('div', { className: 'dsh-powertoys-export-actions', style: { marginTop: '6px' } },

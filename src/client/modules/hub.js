@@ -58,7 +58,7 @@ import {
 } from './export-md.js'
 import { foldNodes } from './duration.js'
 import { cancelShutdownOnHost, rehydrateShutdownFromHost } from './turn-end.js'
-import { insertTextIntoComposer } from './snippets.js'
+import { insertSnippetTemplate } from './snippets.js'
 
 /**
  * Headless header slot bridge: keeps active session metadata synchronized in
@@ -130,6 +130,7 @@ export function HubComposerButton() {
 
   return React.createElement('div', {
     className: 'dsh-powertoys-composer-bar',
+    'data-powertoys-composer-item': 'hub',
     'data-powertoys-hub-trigger-wrap': 'true',
     'data-pt-flight-id': 'hub',
     style: concealed ? { visibility: 'hidden' } : undefined,
@@ -685,7 +686,11 @@ export function CommandHubModal() {
       return
     }
     if (item.id.startsWith('snippet:')) {
-      const res = await insertTextIntoComposer(item.snippetContent)
+      const res = await insertSnippetTemplate(item.snippetContent)
+      if (res.mode === 'needs-input') {
+        setStatus({ tone: 'warn', text: `${res.message}：请打开输入框右侧「快捷提示词库」浮层填写` })
+        return
+      }
       setStatus({ tone: res.ok ? 'ok' : 'warn', text: res.message })
       if (res.ok && res.mode !== 'clipboard') setOpen(false)
       return

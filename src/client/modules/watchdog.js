@@ -11,14 +11,53 @@
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
 import { WatchdogIcon } from '../icons.js'
-import { playAlert } from '../audio.js'
+import { playSemanticEarcon } from '../audio.js'
 import { notifyBus } from '../stores/notify-bus.js'
 import { claimCrossTabNotification } from '../utils/tab-sync.js'
 import {
+  exportPrefsStore,
   useFeatureEnabled,
   useNotifyConfig,
   useWatchdogPrefs,
 } from '../stores/config.js'
+import { triggerMarkdownDownload } from './export-md.js'
+
+/**
+ * In-memory bridge of the currently active watchdog alerts (written by
+ * `WatchdogOverlay` on every SSE snapshot). Sibling runtimes — most notably
+ * `RemindersRuntime`'s Win11 taskbar progress bar — subscribe read-only instead
+ * of opening a second SSE connection.
+ */
+let watchdogAlertsSnapshot = { value: [] }
+const watchdogAlertsListeners = new Set()
+
+export const watchdogAlertsStore = {
+  getSnapshot: () => watchdogAlertsSnapshot,
+  subscribe(listener) {
+    watchdogAlertsListeners.add(listener)
+    return () => watchdogAlertsListeners.delete(listener)
+  },
+  set(alerts) {
+    const next = Array.isArray(alerts) ? alerts.slice() : []
+    const prev = watchdogAlertsSnapshot.value
+    if (
+      prev.length === next.length
+      && prev.every((item, i) => item?.id === next[i]?.id && item?.severity === next[i]?.severity)
+    ) {
+      return
+    }
+    watchdogAlertsSnapshot = { value: next }
+    for (const listener of [...watchdogAlertsListeners]) {
+      try { listener() } catch { /* isolate subscriber failures */ }
+    }
+  },
+  clear() {
+    watchdogAlertsStore.set([])
+  },
+  hasCritical() {
+    return watchdogAlertsSnapshot.value.some(alert => alert?.severity === 'critical')
+  },
+}
 
 function syncWatchdogConfigToHost(enabled, prefs) {
   if (typeof fetch !== 'function') return Promise.resolve(false)
@@ -35,6 +74,7 @@ function syncWatchdogConfigToHost(enabled, prefs) {
       detectTextLoop: prefs.detectTextLoop !== false,
       detectToolLoop: prefs.detectToolLoop !== false,
       detectTurnChurn: prefs.detectTurnChurn !== false,
+      contextRotEnabled: prefs.contextRotEnabled !== false,
     }),
   })
     .then(res => res.ok)
@@ -55,6 +95,7 @@ function dismissWatchdogAlertOnHost(sessionId, alertId, scope = 'step') {
 function watchdogCategoryLabel(alert) {
   const cat = alert?.category || ''
   const kind = String(alert?.kind || '')
+  if (cat === 'context_rot' || kind.startsWith('context-')) return '上下文健康'
   if (cat === 'text' || kind.startsWith('text-')) return '正文复读'
   if (cat === 'tool' || kind.startsWith('tool-')) return '工具循环'
   if (cat === 'turn' || kind.startsWith('turn-')) return '整轮空转'
@@ -103,6 +144,51 @@ function fireDesktopNotification(alert, onOpenSession) {
 }
 
 /**
+ * One-click context handoff archive for `context_rot` alerts.
+ *
+ * - With `exportPrefs.obsidianDir` configured: writes the handoff note straight
+ *   into the Obsidian vault via `POST /powertoys/export-obsidian`.
+ * - Otherwise: falls back to a plain Markdown download from `/powertoys/export-md`
+ *   and returns a gentle hint telling the user to configure the vault path.
+ */
+async function archiveWatchdogHandoff(alert) {
+  const sessionId = String(alert?.sessionId || '').trim()
+  if (!sessionId) return { ok: false, message: '当前告警没有可归档的会话' }
+  const obsidianDir = String(exportPrefsStore.getSnapshot().value.obsidianDir || '').trim()
+  if (typeof fetch !== 'function') return { ok: false, message: '当前环境不支持导出' }
+  if (obsidianDir) {
+    try {
+      const res = await fetch(hostRouteUrl('powertoys/export-obsidian'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, targetDir: obsidianDir }),
+      })
+      const body = await res.json().catch(() => null)
+      if (!res.ok || !body?.ok) {
+        return { ok: false, message: body?.message || body?.error || `写入失败（HTTP ${res.status}）` }
+      }
+      return {
+        ok: true,
+        message: `已写入 Obsidian：${body.filename || body.filePath || '交接笔记.md'}`,
+      }
+    } catch (error) {
+      return { ok: false, message: `写入失败：${String(error?.message ?? error)}` }
+    }
+  }
+  try {
+    const url = hostRouteUrl(`powertoys/export-md?sessionId=${encodeURIComponent(sessionId)}&format=raw`)
+    const res = await fetch(url)
+    if (!res.ok) return { ok: false, message: `导出失败（HTTP ${res.status}）` }
+    const markdown = await res.text()
+    const filename = `dsh-handoff-${sessionId.slice(0, 12)}.md`
+    triggerMarkdownDownload(filename, markdown)
+    return { ok: true, message: '未配置 Obsidian 目录，已改为下载 Markdown 交接笔记' }
+  } catch (error) {
+    return { ok: false, message: `导出失败：${String(error?.message ?? error)}` }
+  }
+}
+
+/**
  * Pure presentation + SSE runtime component mounted in `shell.overlay`.
  */
 export function WatchdogOverlay({ openSession }) {
@@ -110,6 +196,7 @@ export function WatchdogOverlay({ openSession }) {
   const prefs = useWatchdogPrefs()
   const notifyConfig = useNotifyConfig()
   const [alerts, setAlerts] = useState([])
+  const [handoffMsg, setHandoffMsg] = useState({ id: '', tone: '', text: '' })
   const notifiedIdsRef = useRef(new Set())
   const notifyConfigRef = useRef(notifyConfig)
   const prefsRef = useRef(prefs)
@@ -122,6 +209,7 @@ export function WatchdogOverlay({ openSession }) {
   const applyIncomingAlerts = useCallback(nextList => {
     const list = Array.isArray(nextList) ? nextList : []
     setAlerts(list)
+    watchdogAlertsStore.set(list)
     const activeIds = new Set(list.map(a => a.id))
     // Keep notifiedIds bounded to active alerts
     for (const id of notifiedIdsRef.current) {
@@ -144,7 +232,7 @@ export function WatchdogOverlay({ openSession }) {
         : p.ringOnWarning === true
       if (shouldRing) {
         try {
-          playAlert(nCfg)
+          playSemanticEarcon('watchdog-alert', nCfg)
         } catch {
           // ignore audio failures in locked autoplay contexts
         }
@@ -165,12 +253,14 @@ export function WatchdogOverlay({ openSession }) {
     prefs.ringOnCritical,
     prefs.ringOnWarning,
     prefs.desktopNotify,
+    prefs.contextRotEnabled,
   ])
 
   // Subscribe to SSE stream only while feature is enabled
   useEffect(() => {
     if (!enabled) {
       setAlerts([])
+      watchdogAlertsStore.clear()
       notifiedIdsRef.current.clear()
       return undefined
     }
@@ -262,6 +352,12 @@ export function WatchdogOverlay({ openSession }) {
     }
   }, [])
 
+  const handleArchiveHandoff = useCallback(async alert => {
+    setHandoffMsg({ id: alert.id, tone: '', text: '正在归档交接笔记…' })
+    const result = await archiveWatchdogHandoff(alert)
+    setHandoffMsg({ id: alert.id, tone: result.ok ? 'ok' : 'warn', text: result.message })
+  }, [])
+
   if (!enabled || alerts.length === 0) return null
 
   const visible = alerts.slice(0, 3)
@@ -310,6 +406,24 @@ export function WatchdogOverlay({ openSession }) {
         })(),
         alert.excerpt
           ? React.createElement('blockquote', { className: 'dsh-powertoys-wd-excerpt' }, `「${alert.excerpt}」`)
+          : null,
+        alert.category === 'context_rot'
+          ? React.createElement('div', { className: 'dsh-powertoys-wd-actions' },
+              React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-wd-btn',
+                'data-action': 'archive-handoff',
+                title: '把当前会话整理成带 Frontmatter 与问答目录的交接笔记，写入 Obsidian 或下载 Markdown',
+                onClick: () => { void handleArchiveHandoff(alert) },
+              }, '归档交接笔记'),
+              handoffMsg.id === alert.id && handoffMsg.text !== ''
+                ? React.createElement('span', {
+                    className: 'dsh-powertoys-wd-status-bar',
+                    'data-tone': handoffMsg.tone,
+                    'data-wd-handoff-msg': 'true',
+                  }, handoffMsg.text)
+                : null,
+            )
           : null,
         React.createElement('div', { className: 'dsh-powertoys-wd-actions' },
           typeof openSession === 'function'

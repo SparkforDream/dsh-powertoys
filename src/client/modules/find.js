@@ -3,7 +3,7 @@
  * Module ③: In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
  */
 import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
-import { FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, hostRouteUrl } from '../constants.js'
+import { FIND_DISMISS_EVENT, FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, hostRouteUrl } from '../constants.js'
 import { OutlineIcon, SearchIcon, StarIcon } from '../icons.js'
 import { bookmarksStore, findPrefsStore, isFeatureEnabled, useBookmarks, useFeatureEnabled, useFindPrefs, useHubMode } from '../stores/config.js'
 import { useSlotConcealed } from '../stores/hub-bridge.js'
@@ -455,6 +455,8 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
   // with a seed). Scrolling is driven by this counter alone, so a re-scan
   // caused by the reader's own scrolling cannot pull the view back.
   const [navigation, setNavigation] = useState(0)
+  const queryRef = useRef('')
+  queryRef.current = query
   const inputRef = useRef(null)
   const rangesRef = useRef([])
   const openSessionRef = useRef(openSession)
@@ -680,6 +682,15 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
     invalidateTextNodeCache()
     paint([], 0)
     rangesRef.current = []
+    // Manually closing FindBar must dismiss workspace-search auto-open for
+    // the current sidebar query until the user actually changes it.
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent(FIND_DISMISS_EVENT, {
+          detail: { query: String(queryRef.current ?? '') },
+        }))
+      } catch { /* ignore */ }
+    }
   }, [])
 
   const totalRef = useRef(0)
@@ -890,7 +901,7 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
         type: 'button',
         className: 'dsh-powertoys-btn',
         title: '关闭（Esc）',
-        onClick: close,
+        onClick: () => close(),
       }, '✕'),
     ),
     crossOpen
@@ -1356,6 +1367,37 @@ export function scope_onKeydown(ctx) {
 }
 
 /**
+ * Whether a sidebar input is a usable, visible workspace-search candidate.
+ * Hidden inputs (`type="hidden"`, `hidden` attr, `aria-hidden="true"`, CSS
+ * display:none/visibility:hidden) must never contribute a query.
+ */
+function isUsableWorkspaceSearchInput(inp) {
+  if (!inp) return false
+  if (inp.hidden === true) return false
+  const type = String(inp.getAttribute?.('type') ?? inp.type ?? '').trim().toLowerCase()
+  if (type === 'hidden') return false
+  if (typeof inp.getAttribute === 'function') {
+    if (inp.getAttribute('hidden') !== null) return false
+    if (String(inp.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true') return false
+  }
+  const style = inp.style
+  if (style && (style.display === 'none' || style.visibility === 'hidden')) return false
+  return true
+}
+
+/**
+ * Explicit search semantics: type="search" or placeholder/aria-label/title
+ * containing 搜/找/search/filter.
+ */
+function workspaceInputHasSearchSemantics(inp) {
+  if (!inp) return false
+  const type = String(inp.getAttribute?.('type') ?? inp.type ?? '').trim().toLowerCase()
+  if (type === 'search') return true
+  const hint = `${String(inp.getAttribute?.('placeholder') ?? inp.placeholder ?? '')} ${String(inp.getAttribute?.('aria-label') ?? inp.getAttribute?.('title') ?? '')}`.toLowerCase()
+  return /搜|找|search|filter/.test(hint)
+}
+
+/**
  * Extract the active query from DSH's native workspace sidebar search input
  * when a user clicks a search result item (`[role="treeitem"]` inside a
  * `[role="tree"]`). Returns `''` when the click is not on a search result.
@@ -1371,23 +1413,93 @@ export function extractWorkspaceSearchQuery(targetEl, doc = document) {
   const tree = item.closest('[role="tree"]')
   if (tree === null) return ''
 
+  const collectInputs = scope => {
+    if (!scope || typeof scope.querySelectorAll !== 'function') return []
+    const nodes = scope.querySelectorAll('input[type="search"], input[type="text"], input:not([type])')
+    return Array.from(nodes).filter(inp => {
+      if (inp.closest?.('.dsh-powertoys-find-wrap, .dsh-powertoys-hub-backdrop') !== null) return false
+      return isUsableWorkspaceSearchInput(inp)
+    })
+  }
+
+  const readNonEmpty = inputs => {
+    const nonEmpty = inputs.filter(inp => typeof inp.value === 'string' && inp.value.trim() !== '')
+    if (nonEmpty.length === 0) return ''
+    if (nonEmpty.length > 1) {
+      const semantic = nonEmpty.find(workspaceInputHasSearchSemantics)
+      if (semantic) return semantic.value.trim()
+    }
+    return nonEmpty[0].value.trim()
+  }
+
   let scope = tree.parentElement
   while (scope && scope !== doc.body && scope.tagName !== 'ASIDE' && scope.tagName !== 'NAV') {
-    const inp = scope.querySelector('input[type="search"], input[type="text"], input:not([type])')
-    if (inp && typeof inp.value === 'string' && inp.value.trim() !== '') {
-      return inp.value.trim()
+    const inputs = collectInputs(scope)
+    if (inputs.length > 0) {
+      const value = readNonEmpty(inputs)
+      if (value !== '') return value
+      // An ancestor scope with inputs but no text yet: keep walking to the
+      // sidebar container, which may already hold the real search field.
     }
     scope = scope.parentElement
   }
   if (scope) {
-    const inputs = scope.querySelectorAll('input[type="search"], input[type="text"], input:not([type])')
-    for (const inp of inputs) {
-      if (inp.closest('.dsh-powertoys-find-wrap, .dsh-powertoys-hub-backdrop') !== null) continue
-      const val = typeof inp.value === 'string' ? inp.value.trim() : ''
-      if (val !== '') return val
-    }
+    return readNonEmpty(collectInputs(scope))
   }
   return ''
+}
+
+/**
+ * Pure dismiss tracker for workspace-search -> FindBar auto-open suppression.
+ * Ensures closing FindBar prevents the same sidebar query from immediately
+ * re-opening it on the next session click until the user edits the search.
+ */
+export function createWorkspaceSearchDismissTracker() {
+  // Track every dismissed query, not just the most recent one: the user can
+  // close the FindBar after editing a query away from what the sidebar holds
+  // (sidebar `foo`, FindBar edited to `bar` then closed). Dismissing both keeps
+  // `foo` suppressed on the next session switch, while `getDismissedQuery()`
+  // still reports the most recently dismissed query for compatibility.
+  const dismissed = new Set()
+  let lastDismissed = null
+
+  const clearAll = () => {
+    dismissed.clear()
+    lastDismissed = null
+  }
+
+  return {
+    isDismissed(query) {
+      const q = String(query ?? '').trim()
+      if (!q) return false
+      return dismissed.has(q)
+    },
+    dismiss(query) {
+      const q = String(query ?? '').trim()
+      if (q === '') return null
+      dismissed.add(q)
+      lastDismissed = q
+      return q
+    },
+    notifyInput(nextValue) {
+      const v = String(nextValue ?? '').trim()
+      if (v === '') {
+        clearAll()
+        return true
+      }
+      if (dismissed.size > 0 && !dismissed.has(v)) {
+        clearAll()
+        return true
+      }
+      return false
+    },
+    getDismissedQuery() {
+      return lastDismissed
+    },
+    reset() {
+      clearAll()
+    },
+  }
 }
 
 /**
@@ -1401,6 +1513,7 @@ export function scope_onWorkspaceSearchSync(ctx) {
     let pendingTimer = null
     let pendingObserver = null
     let pendingDeadline = 0
+    const dismissTracker = createWorkspaceSearchDismissTracker()
 
     const cancelPending = () => {
       if (pendingTimer !== null) {
@@ -1413,7 +1526,42 @@ export function scope_onWorkspaceSearchSync(ctx) {
       }
     }
 
+    const findSidebarSearchInput = () => {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null
+      const inputs = Array.from(document.querySelectorAll('input[type="search"], input[type="text"], input:not([type])'))
+        .filter(inp => isUsableWorkspaceSearchInput(inp))
+      if (inputs.length === 0) return null
+      const semantic = inputs.find(workspaceInputHasSearchSemantics)
+      return semantic ?? inputs[0]
+    }
+
+    const onFindDismiss = event => {
+      cancelPending()
+      const eventQuery = typeof event?.detail?.query === 'string' ? event.detail.query.trim() : ''
+      const sidebarInput = findSidebarSearchInput()
+      const sidebarQuery = sidebarInput && typeof sidebarInput.value === 'string'
+        ? sidebarInput.value.trim()
+        : ''
+      // Dismiss BOTH the FindBar query and the current sidebar search value:
+      // the user may have edited the query inside FindBar (sidebar still holds
+      // `foo`, FindBar closed with `bar`), and `foo` must stay suppressed when
+      // switching sessions.
+      if (eventQuery) dismissTracker.dismiss(eventQuery)
+      if (sidebarQuery) dismissTracker.dismiss(sidebarQuery)
+    }
+
+    const onInputChanged = event => {
+      const target = event?.target
+      if (!target) return
+      const tag = String(target.tagName || '').toUpperCase()
+      if (tag !== 'INPUT') return
+      if (target.closest?.('.dsh-powertoys-find-wrap, .dsh-powertoys-hub-backdrop')) return
+      const value = typeof target.value === 'string' ? target.value : ''
+      dismissTracker.notifyInput(value)
+    }
+
     const scheduleSeedOpen = query => {
+      if (dismissTracker.isDismissed(query)) return
       cancelPending()
       pendingDeadline = Date.now() + 2600
       const initialCol = findChatColumn()
@@ -1421,12 +1569,17 @@ export function scope_onWorkspaceSearchSync(ctx) {
 
       const triggerNow = () => {
         cancelPending()
+        if (dismissTracker.isDismissed(query)) return
         if (!isFeatureEnabled('find')) return
         if (findPrefsStore.getSnapshot().value.workspaceSync === false) return
         openFindBar({ seed: query, openOutline: false })
       }
 
       const tryCheck = () => {
+        if (dismissTracker.isDismissed(query)) {
+          cancelPending()
+          return
+        }
         const col = findChatColumn()
         const text = col?.textContent ?? ''
         const lower = text.toLowerCase()
@@ -1444,6 +1597,10 @@ export function scope_onWorkspaceSearchSync(ctx) {
       if (typeof MutationObserver === 'function' && document.body) {
         try {
           pendingObserver = new MutationObserver(() => {
+            if (dismissTracker.isDismissed(query)) {
+              cancelPending()
+              return
+            }
             const col = findChatColumn()
             if (col && (col.textContent ?? '').toLowerCase().includes(query.toLowerCase())) {
               if (pendingTimer !== null) clearTimeout(pendingTimer)
@@ -1464,6 +1621,7 @@ export function scope_onWorkspaceSearchSync(ctx) {
       if (findPrefsStore.getSnapshot().value.workspaceSync === false) return
       const query = extractWorkspaceSearchQuery(event.target, document)
       if (!query) return
+      if (dismissTracker.isDismissed(query)) return
       scheduleSeedOpen(query)
     }
 
@@ -1471,9 +1629,17 @@ export function scope_onWorkspaceSearchSync(ctx) {
       return undefined
     }
     document.addEventListener('click', onClick, true)
+    document.addEventListener('input', onInputChanged, true)
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener(FIND_DISMISS_EVENT, onFindDismiss)
+    }
     return () => {
       cancelPending()
       document.removeEventListener('click', onClick, true)
+      document.removeEventListener('input', onInputChanged, true)
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener(FIND_DISMISS_EVENT, onFindDismiss)
+      }
     }
   }, 'powertoys: workspace search highlight bridge')
 }

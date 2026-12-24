@@ -26,7 +26,9 @@ import {
   remindersPrefsStore,
   remoteNotifyStore,
   resetAllConfig,
+  snippetGroupOrderStore,
   snippetsStore,
+  sortSnippetGroups,
   useExportPrefs,
   useFeatures,
   useFindPrefs,
@@ -34,6 +36,7 @@ import {
   useNotifyConfig,
   useRemindersPrefs,
   useRemoteNotifyPrefs,
+  useSnippetGroupOrder,
   useSnippets,
   useWatchdogPrefs,
   watchdogPrefsStore,
@@ -63,6 +66,7 @@ export function PowerToysSettings() {
   const remindersPrefs = useRemindersPrefs()
   const remotePrefs = useRemoteNotifyPrefs()
   const snippets = useSnippets()
+  const snippetGroupOrder = useSnippetGroupOrder()
   const turnEndState = useTurnEnd()
   const turnEnd = turnEndState.value
   const notice = turnEndState.notice
@@ -618,6 +622,29 @@ export function PowerToysSettings() {
 
     React.createElement('div', { className: 'dsh-powertoys-field' },
       React.createElement('div', { className: 'dsh-powertoys-field-label' },
+        React.createElement('b', null, '按事件区分语义声效（完成 / 审批 / 看门狗）'),
+        React.createElement('small', null, '完成 / 等待审批 / 看门狗告警分别使用不同音色，带 ±1.5% 防疲劳微漂移；关闭后回退为上方传统提示音'),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field-body' },
+        React.createElement('label', { className: 'dsh-powertoys-switch' },
+          React.createElement('input', {
+            id: 'dsh-powertoys-toggle-semantic-earcons',
+            type: 'checkbox',
+            'data-role': 'notify-semantic-earcons',
+            'aria-label': '按事件区分语义声效',
+            checked: config.semanticEarcons !== false,
+            disabled: !alertEnabled,
+            onChange: event => set({ semanticEarcons: event.target.checked }),
+          }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+          React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+            config.semanticEarcons !== false ? '已开启' : '已关闭'),
+        ),
+      ),
+    ),
+
+    React.createElement('div', { className: 'dsh-powertoys-field' },
+      React.createElement('div', { className: 'dsh-powertoys-field-label' },
         React.createElement('b', null, '音量'),
         React.createElement('small', null, '对内置音和导入音都生效'),
       ),
@@ -742,6 +769,24 @@ export function PowerToysSettings() {
       row('dsh-powertoys-export-stats', '默认附带 AI 耗时摘要', '在导出文档顶部写入 AI 实际工作时长摘要', 'includeStats'),
       row('dsh-powertoys-export-rich-copy', '富文本双格式拷贝', '导出菜单与总控台支持同时写入 HTML 与纯文本，粘贴到飞书 / Word / Notion 保留排版', 'richCopyEnabled'),
       row('dsh-powertoys-export-table-csv', '对话表格一键导出 CSV', '在对话内 Markdown 表格上方显示「导出 CSV」按钮（带 UTF-8 BOM，Excel 打开中文不乱码）', 'tableCsvEnabled'),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, 'Obsidian 归档目录（本地绝对路径）'),
+          React.createElement('small', null, '填写本地 Obsidian 仓库目录后，导出弹层与上下文健康预警卡片可一键直写交接笔记（自动生成 Frontmatter 与问答目录）'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('input', {
+            type: 'text',
+            id: 'dsh-powertoys-export-obsidian-dir',
+            'data-export-pref': 'obsidianDir',
+            'aria-label': 'Obsidian 归档目录',
+            placeholder: '例如 D:\\Notes\\Obsidian\\DSH',
+            value: exportPrefs.obsidianDir || '',
+            disabled: exportDisabled,
+            onChange: event => exportPrefsStore.set({ obsidianDir: event.target.value }),
+          }),
+        ),
+      ),
     )
   }
 
@@ -883,6 +928,7 @@ export function PowerToysSettings() {
       switchRow('dsh-powertoys-wd-detect-turn', '整轮累计空转温和提醒', '跨多步累计超高思考体量或高频工具空转时温和提示（默认仅弹卡片）', 'detectTurnChurn'),
       switchRow('dsh-powertoys-wd-ring-critical', '确诊异常时响铃', '复读、打转或工具死循环时复用当前提示音立即提醒', 'ringOnCritical'),
       switchRow('dsh-powertoys-wd-ring-warning', '温和预警也响铃', '疑似发散、单步超限或整轮空转时默认仅弹卡片，开启后同步响铃', 'ringOnWarning'),
+      switchRow('dsh-powertoys-wd-context-rot', '启用上下文健康 / 腐烂预警', '会话过长、工具连续报错或同一批文件反复返工超过阈值时，温和提醒先归档交接笔记再开新会话', 'contextRotEnabled'),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '系统桌面通知'),
@@ -942,6 +988,28 @@ export function PowerToysSettings() {
 
   const renderSnippetsSubSettings = () => {
     const disabled = features.snippets === false
+    const orderedGroups = sortSnippetGroups(snippets, snippetGroupOrder)
+    const reorderGroupsFromDrag = (sourceName, targetName) => {
+      if (!sourceName || !targetName || sourceName === targetName || sourceName === '全部' || targetName === '全部') return
+      const realGroups = orderedGroups.filter(name => name !== '全部')
+      const from = realGroups.indexOf(sourceName)
+      const to = realGroups.indexOf(targetName)
+      if (from === -1 || to === -1) return
+      const next = realGroups.slice()
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      snippetGroupOrderStore.setOrder(next)
+    }
+    const reorderSnippetsFromDrag = (sourceId, targetId) => {
+      if (!sourceId || !targetId || sourceId === targetId) return
+      const ids = snippets.map(item => item.id)
+      const from = ids.indexOf(sourceId)
+      const to = ids.indexOf(targetId)
+      if (from === -1 || to === -1) return
+      const [moved] = ids.splice(from, 1)
+      ids.splice(to, 0, moved)
+      snippetsStore.reorder(ids)
+    }
     return React.createElement('div', {
       className: 'dsh-powertoys-subsettings',
       'data-disabled': disabled ? 'true' : 'false',
@@ -981,25 +1049,126 @@ export function PowerToysSettings() {
       React.createElement('textarea', {
         className: 'dsh-powertoys-snippet-admin-body',
         rows: 2,
-        placeholder: '提示词正文（可用 {{cursor}} 指定插入后的光标位置）',
+        placeholder: '提示词正文（可用 {{cursor}}、{{date}}、{{clipboard}} 或自定义 {{变量}}）',
         value: newSnipContent,
         disabled,
         onChange: event => setNewSnipContent(event.target.value),
       }),
+      React.createElement('div', {
+        className: 'dsh-powertoys-outline-filters dsh-powertoys-snippet-groups',
+        'data-snippet-admin-groups': 'true',
+      }, ...orderedGroups.map((name, groupIdx) => {        const realIdx = groupIdx - 1
+        const canLeft = realIdx > 0
+        const canRight = realIdx >= 0 && realIdx < orderedGroups.length - 2
+        return React.createElement('div', {
+          key: name,
+          className: 'dsh-powertoys-snippet-group-tab',
+          'data-snippet-admin-group-tab': name,
+          draggable: !disabled && name !== '全部',
+          onDragStart: event => {
+            if (name === '全部') return
+            try {
+              event?.dataTransfer?.setData?.('text/plain', JSON.stringify({ type: 'admin-group', name }))
+              if (event?.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+            } catch { /* ignore */ }
+          },
+          onDragOver: event => {
+            if (name === '全部') return
+            event?.preventDefault?.()
+          },
+          onDrop: event => {
+            if (name === '全部') return
+            event?.preventDefault?.()
+            try {
+              const raw = event?.dataTransfer?.getData?.('text/plain')
+              const parsed = raw ? JSON.parse(raw) : null
+              if (parsed?.type === 'admin-group' && typeof parsed.name === 'string') {
+                reorderGroupsFromDrag(parsed.name, name)
+              }
+            } catch { /* ignore */ }
+          },
+        },
+          React.createElement('span', {
+            className: 'dsh-powertoys-outline-filter dsh-powertoys-snippet-admin-group-chip',
+            'data-snippet-admin-group': name,
+          }, name),
+          name !== '全部'
+            ? React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-mini-move',
+                'data-snippet-admin-group-move': 'left',
+                'data-group': name,
+                title: '左移分组',
+                disabled: disabled || !canLeft,
+                onClick: () => snippetGroupOrderStore.move(name, -1, orderedGroups),
+              }, '‹')
+            : null,
+          name !== '全部'
+            ? React.createElement('button', {
+                type: 'button',
+                className: 'dsh-powertoys-mini-move',
+                'data-snippet-admin-group-move': 'right',
+                'data-group': name,
+                title: '右移分组',
+                disabled: disabled || !canRight,
+                onClick: () => snippetGroupOrderStore.move(name, 1, orderedGroups),
+              }, '›')
+            : null,
+        )
+      })),
       React.createElement('div', { className: 'dsh-powertoys-snippet-admin-list' },
-        ...snippets.map(item => React.createElement('div', {
+        ...snippets.map((item, index) => React.createElement('div', {
           key: item.id,
           className: 'dsh-powertoys-snippet-admin-row',
+          'data-snippet-admin-row': item.id,
+          draggable: !disabled,
+          onDragStart: event => {
+            try {
+              event?.dataTransfer?.setData?.('text/plain', JSON.stringify({ type: 'admin-snippet', id: item.id }))
+              if (event?.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+            } catch { /* ignore */ }
+          },
+          onDragOver: event => { event?.preventDefault?.() },
+          onDrop: event => {
+            event?.preventDefault?.()
+            try {
+              const raw = event?.dataTransfer?.getData?.('text/plain')
+              const parsed = raw ? JSON.parse(raw) : null
+              if (parsed?.type === 'admin-snippet' && typeof parsed.id === 'string') {
+                reorderSnippetsFromDrag(parsed.id, item.id)
+              }
+            } catch { /* ignore */ }
+          },
         },
           React.createElement('div', { className: 'dsh-powertoys-snippet-admin-meta' },
             React.createElement('b', null, `[${item.group}] ${item.title}`),
             React.createElement('small', null, item.content.replace('{{cursor}}', '').slice(0, 84)),
           ),
-          React.createElement('button', {
-            type: 'button',
-            disabled,
-            onClick: () => snippetsStore.remove(item.id),
-          }, '删除'),
+          React.createElement('div', { className: 'dsh-powertoys-snippet-admin-actions' },
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-mini-move',
+              'data-snippet-admin-move': 'up',
+              'data-id': item.id,
+              title: '上移',
+              disabled: disabled || index === 0,
+              onClick: () => snippetsStore.move(item.id, -1),
+            }, '↑'),
+            React.createElement('button', {
+              type: 'button',
+              className: 'dsh-powertoys-mini-move',
+              'data-snippet-admin-move': 'down',
+              'data-id': item.id,
+              title: '下移',
+              disabled: disabled || index === snippets.length - 1,
+              onClick: () => snippetsStore.move(item.id, 1),
+            }, '↓'),
+            React.createElement('button', {
+              type: 'button',
+              disabled,
+              onClick: () => snippetsStore.remove(item.id),
+            }, '删除'),
+          ),
         )),
       ),
     )
@@ -1089,6 +1258,50 @@ export function PowerToysSettings() {
               key: opt.id,
               value: opt.id,
             }, opt.label)),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, 'Win11 任务栏四态进度条'),
+          React.createElement('small', null, '运行中显示不确定进度、等待审批显示黄色暂停、看门狗确诊告警显示红色错误、空闲自动清除'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-taskbar-progress',
+              type: 'checkbox',
+              'data-reminders-pref': 'taskbarProgressEnabled',
+              'aria-label': '启用 Win11 任务栏四态进度条（运行/审批/告警）',
+              checked: remindersPrefs.taskbarProgressEnabled !== false,
+              disabled,
+              onChange: event => remindersPrefsStore.set({ taskbarProgressEnabled: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              remindersPrefs.taskbarProgressEnabled !== false ? '已开启' : '已关闭'),
+          ),
+        ),
+      ),
+      React.createElement('div', { className: 'dsh-powertoys-field' },
+        React.createElement('div', { className: 'dsh-powertoys-field-label' },
+          React.createElement('b', null, '等待审批时温和闪烁任务栏'),
+          React.createElement('small', null, '有会话等待人工审批时轻轻闪烁任务栏图标，窗口切回前台自动停止'),
+        ),
+        React.createElement('div', { className: 'dsh-powertoys-field-body' },
+          React.createElement('label', { className: 'dsh-powertoys-switch' },
+            React.createElement('input', {
+              id: 'dsh-powertoys-toggle-taskbar-flash',
+              type: 'checkbox',
+              'data-reminders-pref': 'taskbarFlashOnApproval',
+              'aria-label': '等待审批时温和闪烁任务栏',
+              checked: remindersPrefs.taskbarFlashOnApproval !== false,
+              disabled: disabled || remindersPrefs.taskbarProgressEnabled === false,
+              onChange: event => remindersPrefsStore.set({ taskbarFlashOnApproval: event.target.checked }),
+            }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-track', 'aria-hidden': 'true' }),
+            React.createElement('span', { className: 'dsh-powertoys-switch-state' },
+              remindersPrefs.taskbarFlashOnApproval !== false ? '已开启' : '已关闭'),
           ),
         ),
       ),

@@ -172,7 +172,7 @@ function ensureAudio() {
 }
 
 /** One shaped tone: envelope in, silence out. */
-function tone(ctx, { freq, at, dur, type, peak }) {
+function tone(ctx, { freq, at, dur, type, peak, filter }) {
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = type
@@ -180,7 +180,20 @@ function tone(ctx, { freq, at, dur, type, peak }) {
   gain.gain.setValueAtTime(0.0001, at)
   gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), at + 0.012)
   gain.gain.exponentialRampToValueAtTime(0.0001, at + dur)
-  osc.connect(gain).connect(ctx.destination)
+  let tail = gain
+  if (filter && typeof ctx.createBiquadFilter === 'function') {
+    try {
+      const biquad = ctx.createBiquadFilter()
+      biquad.type = filter.type
+      biquad.frequency?.setValueAtTime?.(filter.frequency, at)
+      gain.connect(biquad)
+      tail = biquad
+    } catch {
+      tail = gain
+    }
+  }
+  osc.connect(gain)
+  tail.connect(ctx.destination)
   osc.start(at)
   osc.stop(at + dur + 0.02)
 }
@@ -203,6 +216,131 @@ function synth(kind, volume) {
   // chime: a rising two-note figure, bright but not shrill
   tone(ctx, { freq: 880, at: now, dur: 0.3, type: 'sine', peak: 0.28 * v })
   tone(ctx, { freq: 1320, at: now + 0.17, dur: 0.42, type: 'sine', peak: 0.22 * v })
+}
+
+const SEMANTIC_EVENT_KINDS = new Set(['turn-completed', 'approval-needed', 'watchdog-alert'])
+const SEMANTIC_DRIFT_RATIO = 0.015
+const REDUCED_MOTION_VOLUME_SCALE = 0.85
+
+/** Deterministic `[-1, 1]` mapping for a numeric drift seed. */
+function seedToDrift(seed) {
+  const s = Number(seed)
+  if (!Number.isFinite(s) || s === 0) return 0
+  // Deterministic pseudo-random mix → [0, 1) → centred [-1, 1).
+  const mixed = Math.sin(Math.abs(s) * 12.9898) * 43758.5453
+  const frac = mixed - Math.floor(mixed)
+  const centered = frac * 2 - 1
+  return s < 0 ? -centered : centered
+}
+
+/**
+ * Pure, deterministic **semantic earcon matrix** with anti-robot micro drift.
+ *
+ * Three distinct event vocabularies — each recognisable without looking at the
+ * screen:
+ *   - `turn-completed`  : bright rising two-note sine chord (`523.25` → `659.25` Hz)
+ *   - `approval-needed` : gentle two-beat triangle pulse (`440` Hz × 2, +0.10 s)
+ *   - `watchdog-alert`  : low descending pulse (`150` → `80` Hz) through a
+ *                         `300 Hz` low-pass filter
+ *
+ * Anti-habituation ("anti-robot") micro drift: every note's frequency and
+ * peak gain is shifted by ±1.5 % deterministically from `driftSeed` (or a fresh
+ * random value when the seed is not numeric) so repeated alerts never sound
+ * like an identical machine loop. When `reducedMotion` is true the drift is
+ * zeroed and volume is scaled by 0.85 for ear protection.
+ *
+ * @param {'turn-completed'|'approval-needed'|'watchdog-alert'} eventKind
+ * @param {{ volume?: number, driftSeed?: number|null, reducedMotion?: boolean }} [options]
+ */
+export function buildSemanticEarconPlan(eventKind, options = {}) {
+  const volumeRaw = Number(options.volume)
+  const volume = Number.isFinite(volumeRaw) ? Math.min(1, Math.max(0, volumeRaw)) : 0.6
+  const reducedMotion = options.reducedMotion === true
+  const seed = options.driftSeed
+  let driftFactor = 0
+  if (!reducedMotion) {
+    driftFactor = seed !== null && seed !== undefined && Number.isFinite(Number(seed))
+      ? seedToDrift(seed)
+      : Math.random() * 2 - 1
+  }
+  const drift = 1 + driftFactor * SEMANTIC_DRIFT_RATIO
+  const peakScale = reducedMotion ? volume * REDUCED_MOTION_VOLUME_SCALE : volume
+  const freqOf = base => base * drift
+  const peakOf = base => base * peakScale * drift
+
+  let notes
+  if (eventKind === 'approval-needed') {
+    notes = [
+      { freq: freqOf(440), atOffset: 0, dur: 0.12, type: 'triangle', peak: peakOf(0.34) },
+      { freq: freqOf(440), atOffset: 0.10, dur: 0.12, type: 'triangle', peak: peakOf(0.34) },
+    ]
+  } else if (eventKind === 'watchdog-alert') {
+    // Low, descending short pulse — soft and non-startling, low-pass filtered.
+    notes = [
+      { freq: freqOf(150), atOffset: 0, dur: 0.14, type: 'sawtooth', peak: peakOf(0.26), filter: { type: 'lowpass', frequency: 300 } },
+      { freq: freqOf(80), atOffset: 0.15, dur: 0.2, type: 'sawtooth', peak: peakOf(0.24), filter: { type: 'lowpass', frequency: 300 } },
+    ]
+  } else {
+    // turn-completed (and any unknown kind falls back to the positive chime)
+    notes = [
+      { freq: freqOf(523.25), atOffset: 0, dur: 0.23, type: 'sine', peak: peakOf(0.26) },
+      { freq: freqOf(659.25), atOffset: 0.13, dur: 0.36, type: 'sine', peak: peakOf(0.22) },
+    ]
+  }
+
+  return {
+    eventKind: SEMANTIC_EVENT_KINDS.has(eventKind) ? eventKind : 'turn-completed',
+    driftFactor,
+    notes,
+  }
+}
+
+function prefersReducedMotion() {
+  try {
+    return typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+  } catch {
+    return false
+  }
+}
+
+function playPlan(plan) {
+  const ctx = ensureAudio()
+  if (ctx === null) return false
+  const now = ctx.currentTime + 0.01
+  for (const note of plan.notes) {
+    tone(ctx, {
+      freq: note.freq,
+      at: now + note.atOffset,
+      dur: note.dur,
+      type: note.type,
+      peak: note.peak,
+      filter: note.filter,
+    })
+  }
+  return true
+}
+
+/**
+ * Play the semantic earcon for a specific event, respecting user configuration:
+ *   - `sound === 'file'`   : custom uploaded clip (legacy users keep their audio)
+ *   - `semanticEarcons !== false` : synthesized semantic matrix (Web Audio)
+ *   - otherwise            : legacy `playAlert(config)` sound
+ */
+export async function playSemanticEarcon(eventKind, config = {}) {
+  const cfg = config ?? {}
+  if (cfg.sound === 'file') {
+    return playAlert(cfg)
+  }
+  if (cfg.semanticEarcons === false) {
+    return playAlert(cfg)
+  }
+  const plan = buildSemanticEarconPlan(eventKind, {
+    volume: Number.isFinite(Number(cfg.volume)) ? Number(cfg.volume) : 0.6,
+    reducedMotion: prefersReducedMotion(),
+  })
+  return playPlan(plan) ? undefined : playAlert(cfg)
 }
 
 export async function playAlert(config) {

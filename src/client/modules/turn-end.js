@@ -7,7 +7,7 @@
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
 import { BellIcon, KeepAwakeIcon, PowerIcon } from '../icons.js'
-import { playAlert } from '../audio.js'
+import { playAlert, playSemanticEarcon } from '../audio.js'
 import {
   BUILTIN_SOUNDS,
   layoutPrefsStore,
@@ -294,7 +294,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
 
     if (state.alertArmed) {
       stopRepeat()
-      playAlert(configRef.current)
+      playSemanticEarcon('turn-completed', configRef.current)
       turnEndStore.disarm('alert')
       const intervalSec = Math.max(3, state.alertIntervalSec)
       turnEndStore.startAlarm({ repeating: state.alertRepeat, intervalSec })
@@ -310,7 +310,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
             turnEndStore.markAlarmTimedOut()
             return
           }
-          playAlert(configRef.current)
+          playSemanticEarcon('turn-completed', configRef.current)
           turnEndStore.bumpAlarmCount()
         }, intervalSec * 1000)
         repeatRef.current = { timer }
@@ -549,6 +549,7 @@ export function TurnEndComposerControls() {
     ref: wrapRef,
     className: 'dsh-powertoys-composer-group',
     'data-role': 'composer-turnend-controls',
+    'data-powertoys-composer-item': 'turnEnd',
     'data-pt-flight-id': 'turnEnd',
     style: concealed ? { visibility: 'hidden' } : undefined,
   },

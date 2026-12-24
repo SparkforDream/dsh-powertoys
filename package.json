@@ -1,7 +1,7 @@
 {
   "name": "dsh-powertoys",
-  "version": "1.0.0",
-  "description": "DSH PowerToys：DeepSeek Harness 零依赖模块化工作台（v1.0 正式版）——支持 7 通道手机远程推送、跨会话 7 日效率总览、长任务防休眠保活、思考看门狗、跨会话全文查找与大纲导航、多格式导出与 Settings 2.0，兼容 DSH 0.3.0 与 0.2.x。",
+  "version": "1.1.0",
+  "description": "DSH PowerToys：DeepSeek Harness 零依赖模块化工作台——支持快捷提示词排序与模板变量、Win11 任务栏四态进度条、上下文健康预警、Obsidian 一键交接归档、分场景语义音效、7 通道手机远程推送、7 日效率总览、长任务防休眠与思考看门狗，兼容 DSH 0.3.0 与 0.2.x。",
   "type": "module",
   "license": "AGPL-3.0-only",
   "author": "goldenglow",

@@ -17,6 +17,7 @@ import {
   NOTIFY_KEY,
   REMINDERS_PREFS_KEY,
   REMOTE_NOTIFY_PREFS_KEY,
+  SNIPPET_GROUP_ORDER_KEY,
   SNIPPETS_KEY,
   WATCHDOG_PREFS_KEY,
   readStorageJson,
@@ -55,6 +56,7 @@ export const DEFAULT_NOTIFY = {
   sound: 'chime',
   fileName: '',
   maxSeconds: 600,
+  semanticEarcons: true,
 }
 
 export function sanitizeNotify(raw) {
@@ -72,7 +74,24 @@ export function sanitizeNotify(raw) {
   if (Number.isFinite(raw.maxSeconds)) {
     out.maxSeconds = Math.min(7200, Math.max(0, Math.round(raw.maxSeconds)))
   }
+  if (typeof raw.semanticEarcons === 'boolean') out.semanticEarcons = raw.semanticEarcons
   return out
+}
+
+/**
+ * Whether the user has *explicitly* persisted a `semanticEarcons` choice
+ * (`true` when they switched the semantic matrix on, `false` when off, `null`
+ * for a fresh install). The repeating approval alarm keeps its classic
+ * user-picked chime until the user opts in.
+ */
+export function readExplicitSemanticEarcons() {
+  for (const key of [NOTIFY_KEY, LEGACY_NOTIFY_KEY]) {
+    const raw = readStorageJson(key)
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.semanticEarcons === 'boolean') {
+      return raw.semanticEarcons
+    }
+  }
+  return null
 }
 
 /**
@@ -202,7 +221,19 @@ function createConfigStores() {
       commitNotify(next, options?.syncFeatures !== false)
     },
     reset(options) {
-      commitNotify({ ...DEFAULT_NOTIFY }, options?.syncFeatures !== false)
+      // Factory reset persists defaults but records the semantic-earcon matrix
+      // as *unchosen* (field omitted), so the repeating approval alarm keeps
+      // the classic two-note chime until the user explicitly opts in.
+      const snapshotValue = { ...DEFAULT_NOTIFY }
+      const persisted = { ...DEFAULT_NOTIFY }
+      delete persisted.semanticEarcons
+      notifySnapshot = { status: 'ready', value: snapshotValue }
+      writeStorageJson(NOTIFY_KEY, persisted)
+      broadcastConfigChange(NOTIFY_KEY)
+      emitNotify()
+      if (options?.syncFeatures !== false && featureSnapshot.value.alert !== snapshotValue.enabled) {
+        commitFeatures(sanitizeFeatures({ ...featureSnapshot.value, alert: snapshotValue.enabled }), false)
+      }
     },
   }
 
@@ -226,6 +257,7 @@ export const DEFAULT_EXPORT_PREFS = {
   toTurn: 10,
   richCopyEnabled: true,
   tableCsvEnabled: true,
+  obsidianDir: '',
 }
 
 export function sanitizeExportPrefs(raw) {
@@ -241,6 +273,11 @@ export function sanitizeExportPrefs(raw) {
   if (Number.isFinite(raw.toTurn)) out.toTurn = Math.min(999, Math.max(1, Math.round(raw.toTurn)))
   if (typeof raw.richCopyEnabled === 'boolean') out.richCopyEnabled = raw.richCopyEnabled
   if (typeof raw.tableCsvEnabled === 'boolean') out.tableCsvEnabled = raw.tableCsvEnabled
+  if (typeof raw.obsidianDir === 'string') {
+    // Local absolute path: only a light string clean (never redacted, it is a
+    // local-only path that is useless if stripped on config restore).
+    out.obsidianDir = raw.obsidianDir.replace(/[\0\r\n]+/g, '').trim().slice(0, 512)
+  }
   return out
 }
 
@@ -278,6 +315,8 @@ export const DEFAULT_REMINDERS_PREFS = {
   badgeColor: '#22c55e',
   badgeSize: 'md',
   badgeAutoClearOnFocus: true,
+  taskbarProgressEnabled: true,
+  taskbarFlashOnApproval: true,
 }
 
 const BADGE_HEX_RE = /^#[0-9a-fA-F]{6}$/
@@ -295,6 +334,8 @@ export function sanitizeRemindersPrefs(raw) {
     out.badgeSize = raw.badgeSize
   }
   if (typeof raw.badgeAutoClearOnFocus === 'boolean') out.badgeAutoClearOnFocus = raw.badgeAutoClearOnFocus
+  if (typeof raw.taskbarProgressEnabled === 'boolean') out.taskbarProgressEnabled = raw.taskbarProgressEnabled
+  if (typeof raw.taskbarFlashOnApproval === 'boolean') out.taskbarFlashOnApproval = raw.taskbarFlashOnApproval
   return out
 }
 
@@ -313,6 +354,7 @@ export const DEFAULT_WATCHDOG_PREFS = {
   detectTextLoop: true,
   detectToolLoop: true,
   detectTurnChurn: true,
+  contextRotEnabled: true,
 }
 
 export function sanitizeWatchdogPrefs(raw) {
@@ -331,6 +373,7 @@ export function sanitizeWatchdogPrefs(raw) {
   if (typeof raw.detectTextLoop === 'boolean') out.detectTextLoop = raw.detectTextLoop
   if (typeof raw.detectToolLoop === 'boolean') out.detectToolLoop = raw.detectToolLoop
   if (typeof raw.detectTurnChurn === 'boolean') out.detectTurnChurn = raw.detectTurnChurn
+  if (typeof raw.contextRotEnabled === 'boolean') out.contextRotEnabled = raw.contextRotEnabled
   return out
 }
 
@@ -625,6 +668,47 @@ function createArrayPersistedStore(key, defaultFactory, sanitize) {
   }
 }
 
+export function sanitizeSnippetGroupOrder(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (let i = 0; i < raw.length && out.length < 80; i += 1) {
+    const name = typeof raw[i] === 'string' ? raw[i].trim().slice(0, 20) : ''
+    if (!name || name === '全部' || seen.has(name)) continue
+    seen.add(name)
+    out.push(name)
+  }
+  return out
+}
+
+/**
+ * Order snippet groups deterministically:
+ *   1. '全部' always first;
+ *   2. groups listed in `groupOrder` follow in that saved order (ignoring stale names);
+ *   3. unseen groups follow in first-appearance order from the snippets list.
+ */
+export function sortSnippetGroups(snippets, groupOrder) {
+  const list = Array.isArray(snippets) ? snippets : []
+  const order = sanitizeSnippetGroupOrder(groupOrder)
+  const seen = new Set()
+  const appearance = []
+  for (const item of list) {
+    const group = typeof item?.group === 'string' && item.group.trim() ? item.group.trim() : '常用'
+    if (seen.has(group)) continue
+    seen.add(group)
+    appearance.push(group)
+  }
+  const orderSet = new Set(order)
+  const sorted = []
+  for (const name of order) {
+    if (seen.has(name)) sorted.push(name)
+  }
+  for (const name of appearance) {
+    if (!orderSet.has(name)) sorted.push(name)
+  }
+  return ['全部', ...sorted]
+}
+
 const rawSnippetsStore = createArrayPersistedStore(
   SNIPPETS_KEY,
   () => DEFAULT_SNIPPETS.map(item => ({ ...item })),
@@ -641,7 +725,7 @@ export const snippetsStore = {
       ...draft,
     }, current.length)
     if (clean === null) return null
-    rawSnippetsStore.replace([clean, ...current])
+    rawSnippetsStore.replace([...current, clean])
     return clean
   },
   update(id, patch) {
@@ -656,10 +740,131 @@ export const snippetsStore = {
     const current = rawSnippetsStore.getSnapshot().value
     rawSnippetsStore.replace(current.filter(item => item.id !== id))
   },
+  /**
+   * Move one snippet up (delta < 0) or down (delta > 0).
+   * With `opts.group` (anything other than '全部'), swaps with the adjacent
+   * sibling in the same group while keeping every other item in place;
+   * otherwise moves within the full list.
+   */
+  move(id, delta, opts = {}) {
+    const current = rawSnippetsStore.getSnapshot().value
+    const step = Math.trunc(Number(delta))
+    if (!id || !Number.isFinite(step) || step === 0) return false
+    const index = current.findIndex(item => item.id === id)
+    if (index === -1) return false
+    const groupFilter = opts && typeof opts.group === 'string' && opts.group !== '全部' ? opts.group : null
+    if (groupFilter !== null) {
+      const sameGroupIdx = []
+      current.forEach((item, idx) => {
+        if ((item.group || '常用') === groupFilter) sameGroupIdx.push(idx)
+      })
+      const posInGroup = sameGroupIdx.indexOf(index)
+      if (posInGroup === -1) return false
+      const targetPos = posInGroup + step
+      if (targetPos < 0 || targetPos >= sameGroupIdx.length) return false
+      const swapIdx = sameGroupIdx[targetPos]
+      const next = current.slice()
+      const tmp = next[index]
+      next[index] = next[swapIdx]
+      next[swapIdx] = tmp
+      rawSnippetsStore.replace(next)
+      return true
+    }
+    const target = index + step
+    if (target < 0 || target >= current.length) return false
+    const next = current.slice()
+    const tmp = next[index]
+    next[index] = next[target]
+    next[target] = tmp
+    rawSnippetsStore.replace(next)
+    return true
+  },
+  /** Reorder by explicit id list; unknown/duplicate ids are ignored and unlisted items keep relative order. */
+  reorder(orderedIds) {
+    if (!Array.isArray(orderedIds)) return false
+    const current = rawSnippetsStore.getSnapshot().value
+    const byId = new Map(current.map(item => [item.id, item]))
+    const out = []
+    const used = new Set()
+    for (const rawId of orderedIds) {
+      const id = typeof rawId === 'string' ? rawId : ''
+      if (!id || used.has(id) || !byId.has(id)) continue
+      used.add(id)
+      out.push(byId.get(id))
+    }
+    for (const item of current) {
+      if (used.has(item.id)) continue
+      used.add(item.id)
+      out.push(item)
+    }
+    rawSnippetsStore.replace(out)
+    return true
+  },
   reset() {
     rawSnippetsStore.reset()
   },
 }
+
+function createSnippetGroupOrderStore() {
+  const sanitize = sanitizeSnippetGroupOrder
+  let snapshot = { value: sanitize(readStorageJson(SNIPPET_GROUP_ORDER_KEY)) }
+  const listeners = new Set()
+  const notify = () => {
+    for (const listener of [...listeners]) listener()
+  }
+  const commit = next => {
+    const clean = sanitize(next)
+    snapshot = { value: clean }
+    writeStorageJson(SNIPPET_GROUP_ORDER_KEY, clean)
+    broadcastConfigChange(SNIPPET_GROUP_ORDER_KEY)
+    notify()
+  }
+  subscribeConfigSync(SNIPPET_GROUP_ORDER_KEY, () => {
+    snapshot = { value: sanitize(readStorageJson(SNIPPET_GROUP_ORDER_KEY)) }
+    notify()
+  })
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    setOrder(list) {
+      commit(sanitize(list))
+    },
+    /**
+     * Move `groupName` by `delta` steps inside the ordered list of real
+     * categories derived from `allGroups` (which may include '全部', ignored
+     * as a pinned filter) and the current saved order.
+     */
+    move(groupName, delta, allGroups = []) {
+      const name = typeof groupName === 'string' ? groupName.trim() : ''
+      const step = Math.trunc(Number(delta))
+      if (!name || name === '全部' || !Number.isFinite(step) || step === 0) return false
+      const base = sortSnippetGroups(
+        (Array.isArray(allGroups) ? allGroups : [])
+          .filter(g => typeof g === 'string' && g !== '全部')
+          .map(g => ({ group: g })),
+        snapshot.value,
+      ).slice(1)
+      const idx = base.indexOf(name)
+      if (idx === -1) return false
+      const target = idx + step
+      if (target < 0 || target >= base.length) return false
+      const next = base.slice()
+      const tmp = next[idx]
+      next[idx] = next[target]
+      next[target] = tmp
+      commit(next)
+      return true
+    },
+    reset() {
+      commit([])
+    },
+  }
+}
+
+export const snippetGroupOrderStore = createSnippetGroupOrderStore()
 
 const rawBookmarksStore = createArrayPersistedStore(
   BOOKMARKS_KEY,
@@ -751,6 +956,13 @@ export function useHubMode() {
 export function useSnippets() {
   const [snapshot, setSnapshot] = useState(() => snippetsStore.getSnapshot())
   useEffect(() => snippetsStore.subscribe(() => setSnapshot(snippetsStore.getSnapshot())), [])
+  return snapshot.value
+}
+
+/** Subscribe a component to the persisted snippet group ordering. */
+export function useSnippetGroupOrder() {
+  const [snapshot, setSnapshot] = useState(() => snippetGroupOrderStore.getSnapshot())
+  useEffect(() => snippetGroupOrderStore.subscribe(() => setSnapshot(snippetGroupOrderStore.getSnapshot())), [])
   return snapshot.value
 }
 
@@ -858,6 +1070,7 @@ export function exportAllConfig(now = Date.now(), options = {}) {
       remindersPrefs: { ...remindersPrefsStore.getSnapshot().value },
       remoteNotifyPrefs: includeSecrets ? { ...remoteRaw } : redactRemoteNotifySecrets(remoteRaw),
       snippets: snippetsStore.getSnapshot().value.map(item => ({ ...item })),
+      snippetGroupOrder: [...snippetGroupOrderStore.getSnapshot().value],
       bookmarks: [...bookmarksStore.getSnapshot().value],
     },
   }
@@ -937,6 +1150,13 @@ export function importAllConfig(rawInput) {
     rawSnippetsStore.replace(data.snippets)
     importedKeys.push('snippets')
   }
+  if (Array.isArray(data.snippetGroupOrder)) {
+    snippetGroupOrderStore.setOrder(data.snippetGroupOrder)
+    importedKeys.push('snippetGroupOrder')
+  } else if (data.snippetGroupOrder === undefined && data.snippets !== undefined) {
+    // Older Schema v2 backups predate snippetGroupOrder: smooth default [].
+    snippetGroupOrderStore.setOrder([])
+  }
   if (Array.isArray(data.bookmarks)) {
     rawBookmarksStore.replace(data.bookmarks)
     importedKeys.push('bookmarks')
@@ -958,6 +1178,7 @@ export function resetAllConfig() {
   remindersPrefsStore.reset()
   remoteNotifyStore.reset()
   snippetsStore.reset()
+  snippetGroupOrderStore.reset()
   bookmarksStore.reset()
   // One-shot intents are not persisted, but "恢复默认" must also drop an
   // armed switch: leaving the machine set to power off after a reset would

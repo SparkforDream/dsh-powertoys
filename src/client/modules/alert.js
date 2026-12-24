@@ -3,8 +3,26 @@
  * Module ⑤: Repeating audible alert while any session awaits human input (`alert`).
  */
 import { useEffect, useRef } from '../react.js'
-import { playAlert } from '../audio.js'
-import { isFeatureEnabled, useFeatureEnabled, useNotifyConfig } from '../stores/config.js'
+import { playAlert, playSemanticEarcon } from '../audio.js'
+import {
+  isFeatureEnabled,
+  readExplicitSemanticEarcons,
+  useFeatureEnabled,
+  useNotifyConfig,
+} from '../stores/config.js'
+
+/**
+ * Play the approval alert sound: the semantic earcon matrix when the user has
+ * opted in (or a custom uploaded clip, which always wins), otherwise the
+ * classic repeating chime whose two-note figure existing users expect.
+ */
+function playApprovalSound(config) {
+  if (config.sound === 'file') return playAlert(config)
+  if (config.semanticEarcons !== false && readExplicitSemanticEarcons() === true) {
+    return playSemanticEarcon('approval-needed', config)
+  }
+  return playAlert(config)
+}
 
 /**
  * Repeat the alert while any session has a prompt open.
@@ -36,7 +54,7 @@ export function AlertRuntime({ useSessionStatus }) {
     startedAtRef.current = Date.now()
     // Fire immediately, then every `intervalSec`. Waiting a full interval
     // first would miss the case where the user is still at the keyboard.
-    playAlert(config)
+    playApprovalSound(config)
     if (config.intervalSec <= 0) {
       return () => { cancelled = true }
     }
@@ -49,14 +67,14 @@ export function AlertRuntime({ useSessionStatus }) {
         clearInterval(timer)
         return
       }
-      playAlert(config)
+      playApprovalSound(config)
     }, config.intervalSec * 1000)
     return () => {
       cancelled = true
       clearInterval(timer)
     }
     // Re-arm when the interval, clip, or volume changes mid-wait.
-  }, [effectiveEnabled, config.intervalSec, config.sound, config.volume, config.maxSeconds, pending])
+  }, [effectiveEnabled, config.intervalSec, config.sound, config.volume, config.maxSeconds, config.semanticEarcons, pending])
 
   return null
 }

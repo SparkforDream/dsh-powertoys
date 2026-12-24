@@ -135,6 +135,7 @@ src/client/
 | `test/v100-remote-notify.mjs` / `test/v100-stats-summary.mjs` | 远程推送 7 通道请求构造、加签与路由；7 日效率总览聚合与路由 |
 | `test/v100-t0-foundation.mjs` / `test/v100-t1-pack.mjs` | T0 异步 Zstd / Web Locks 选主 / ErrorBoundary；T1 HTML 2.0 / Frecency / CSV / 双格式拷贝 / 草稿箱 / Token 估算 |
 | `test/v100-dsh030-compat.mjs` / `test/v100-keep-awake.mjs` | DSH 0.3.0+ 与 0.2.x 双轨鉴权及全路由契约；长任务防休眠生命周期、设置页精准搜索匹配器 |
+| `test/v110-issue1-and-snippets.mjs` / `test/v110-batch2-features.mjs` | Issue #1 修复（提示词排序/分组/模板变量、侧栏搜索抑制、0 字隐藏、草稿隔离）与任务栏四态进度条、上下文健康预警、Obsidian 直写、语义音效 |
 | `scripts/host-compat-audit.mjs` (`npm run audit:host`) | 面向本机真实 DSH 安装包的四层纯只读兼容性审查（ASAR 契约 / 真实回环 HTTP+SSE / 真实磁盘会话回放 / 静态防回归） |
 | `test/watchdog-detector.mjs` / `test/watchdog-route.mjs` | 看门狗检测算法（完整参数签名、跨步重复）与路由 |
 | `test/hub-and-snippets.mjs` / `test/export-md-route.mjs` / `test/update-route.mjs` | 总控台与提示词库、导出路由、自更新路由 |
@@ -206,3 +207,11 @@ writeFileSync('out.jsonl', zlib.zstdDecompressSync(readFileSync(process.argv[1])
 - **T0/T1 底座与效率六件套**：Web Locks 多窗口选主 + `BroadcastChannel` 热同步、`StaticRange` + `TreeWalker` 查找缓存、全槽位 React `ErrorBoundary` 崩溃隔离；离线 HTML 导出 2.0、Hub Frecency 排序、表格 BOM CSV 导出、双格式富文本拷贝、按会话隔离草稿箱与中英代码 Token 估算。
 - **配置 Schema v2**：完整兼容导入 `Schema v1` 备份；导出默认剥离全部远程推送 URL / Token / Secret，导入脱敏备份时保留本机已有凭据。
 - **提示条与跳转入口**：`showPowertoysNotice` 在插入新提示前先移除页面上已有的 `[data-powertoys-notice]` 元素并清掉上一次定时器，连续失败只替换文案而不叠出两个固定定位 div；`openWorkspaceSession` 不再返回无人消费的 `{ ok, reason }`，改为 `void`，可见提示、`console.warn`、`openSession` 回退 `open` 与 `try/catch` 全部保留。
+
+## 十、`v1.1.0` 增量（Issue #1 修复、任务栏四态进度条、上下文健康预警、Obsidian 直写与语义音效）
+
+- **快捷提示词与输入框体验（Issue #1）**：`snippetsStore.add` 改为尾部追加并支持全局/分组内排序；新增 `snippetGroupOrderStore`（`全部` 置顶，接入 `BroadcastChannel` 热同步与 Schema v2 导入导出）；`extractSnippetVariables` / `resolveSnippetTemplate` 支持 6 个内置变量（`clipboard`/`selected`/`cwd`/`sessionTitle`/`date`/`cursor`）与自定义变量行内填写。输入框右侧调整为图标按钮前置、0 字自动隐藏 Token 胶囊；跨会话切换与点击发送按钮时通过 `reconcileSessionDraftSwitch` 严格清理/恢复草稿，杜绝空 `sessionId` 串话或发送后回魂。
+- **工作区搜索关闭抑制（Issue #1）**：`createWorkspaceSearchDismissTracker` 维护已主动关闭的关键词集合，手动关闭 `FindBar` 派发 `FIND_DISMISS_EVENT`（含查找栏改词后关闭的场景），抑制重复自动重开直至侧栏搜索框发生真实编辑。
+- **Win11 任务栏四态进度条**：扩展 `POST /powertoys/badge` 与 Win32 C# 助手支持 `progressState`（`none|indeterminate|normal|paused|error|keep`）、`progressValue` 与 `flash`，前端按优先级将运行中（绿）、待审批（黄）、看门狗告警（红）与空闲（清除）映射至任务栏并协调圆点显示。
+- **上下文健康 / 腐烂预警与 Obsidian 直写**：`lib/host/watchdog.js` 新增 `evaluateContextHealth`（轮次阈值、工具连错、单文件反复修改）并在超标时发出防重 `context_rot` 告警，卡片支持一键触发 `POST /powertoys/export-obsidian`；该路由经 `lib/host/auth.js` 双轨鉴权，使用 `renderObsidianHandoffMarkdown` 生成 YAML Frontmatter + 问答目录，经 `sanitizeObsidianFilename` / `resolveUniqueObsidianPath` 防路径穿越与防覆盖落盘。
+- **分场景语义音效**：`src/client/audio.js` 新增 `buildSemanticEarconPlan` / `playSemanticEarcon`（`turn-completed` / `approval-needed` / `watchdog-alert`），提供 ±1.5% 确定性频响微抖动并响应 `prefers-reduced-motion`（归零抖动 + 0.85 音量衰减），同时默认尊重既有经典铃声与自定义音频。

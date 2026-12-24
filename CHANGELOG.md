@@ -2,6 +2,41 @@
 
 本文件记录 `dsh-powertoys` 各版本的功能新增、修复与行为变更。
 
+## [v1.1.0] - 2026-12-24 · 任务栏四态进度条、上下文健康预警、Obsidian 一键交接与提示词模板变量
+
+回应 GitHub Issue #1 社区反馈的全部 4 项修复与体验改进，并新增 Windows 11 任务栏四态进度条、长会话上下文健康预警、Obsidian 一键直写归档与分场景语义提示音，全程保持零运行时与开发依赖。
+
+### ✨ 新增与体验升级
+
+- **快捷提示词排序、分组顺序自定义与动态模板变量（升级 `snippets` 模块）**：
+  - 新建提示词改为追加至列表末尾，支持条目的上下移动排序与分组内重排；
+  - 新增分组标签顺序自定义（`全部` 始终置顶），支持持久化、跨窗口热同步与配置备份无损导入导出；
+  - 支持内置变量（`{{clipboard}}`、`{{selected}}`、`{{cwd}}`、`{{sessionTitle}}`、`{{date}}`、`{{cursor}}`）自动替换，自定义变量（如 `{{变量名}}`）在弹层内提供行内填写框，确认后一键插入并定位光标。
+- **Windows 11 任务栏四态进度条（升级 `reminders` 模块）**：
+  - 在任务栏提醒圆点之外，通过 Win32 `ITaskbarList3` 将后台会话状态实时映射为任务栏底色进度条：运行中显示绿色跑马灯、卡审批/待确认切换为黄色暂停态、看门狗告警切换为红色错误态、全部空闲自动清除，与圆点按优先级协同（设置页可独立开关）。
+- **长会话上下文健康 / 腐烂预警（升级 `watchdog` 模块）**：
+  - 结合对话轮次、工具连续报错次数与同一批文件反复修改返工次数评估上下文健康度，检测到对话明显退化时弹出温和预警卡片，引导先导出交接笔记再开新会话继续推进（设置页可独立开关）。
+- **一键直写 Obsidian 交接归档（升级 `exportMd` 模块）**：
+  - 在设置页配置本机 Obsidian 归档目录后，可在导出菜单与上下文健康预警卡片中一键将当前会话格式化为带 YAML Frontmatter（标题、时间、会话 ID、工作区、轮次、标签）与问答目录的 `.md` 交接笔记直接落盘；自动清洗非法文件名、拦截路径穿越并在同名时自动递增编号防覆盖。
+- **分场景语义提示音与防疲劳微抖动（升级 `alert` / `turnEnd` / `watchdog`）**：
+  - 新增三组听声辨意的 Web Audio 语义提示音：任务完成（明亮上升双音）、等待审批（轻柔双拍脉冲）、看门狗预警（低通滤波低沉下降脉冲），自带 ±1.5% 微幅频响抖动缓解重复听觉疲劳（遵循系统减少动态偏好时自动归零并轻度降音），并继续兼容既有经典铃声与自定义音频（设置页可独立开关）。
+
+### 🛡️ 修复与优化
+
+- **工作区侧栏搜索关闭查找栏后不再反复自动重开**：记住已主动关闭的搜索词集合（含在查找栏修改搜索词后再关闭的场景），直到在左侧工作区搜索框实际编辑输入新关键词才会再次联动弹出。
+- **输入框辅助栏排布优化与 0 字隐藏**：将输入框右侧快捷图标按钮调整至 Token 估算胶囊前方，并在输入框为空（0 字）时自动隐藏 Token 胶囊，减少视觉遮挡。
+- **跨会话防丢草稿箱彻底隔离，杜绝串话与发送后残留**：修复空 `sessionId`、切换会话瞬间与点击发送按钮后的草稿同步边界，切换会话时严格清空或恢复对应草稿，点击发送后立即清除持久化记录。
+
+<details>
+<summary>🔧 面向开发者：架构与接口变更</summary>
+
+- 宿主新增 `POST /powertoys/export-obsidian` 路由（接入 `lib/host/auth.js` 双轨鉴权），配套 `renderObsidianHandoffMarkdown`、`sanitizeObsidianFilename`、`resolveUniqueObsidianPath` 防路径穿越与防覆盖辅助函数。
+- 扩展 `POST /powertoys/badge`（`lib/host/taskbar-badge.js`）支持 `progressState`（`none|indeterminate|normal|paused|error|keep`）、`progressValue` 与 `flash` 字段并透传至无黑框 Win32 C# 助手。
+- 宿主 `lib/host/watchdog.js` 新增 `evaluateContextHealth` 三维度评估与去重 `context_rot` 事件；前端 `src/client/audio.js` 新增 `buildSemanticEarconPlan` / `playSemanticEarcon` 纯函数规划与播放接口；`Schema v2` 配置纳入 `snippetGroupOrder`、`taskbarProgressEnabled`、`contextRotEnabled`、`obsidianDir`、`semanticEarcons`。
+- 自动化测试套件扩充至 22 套（新增 `test/v110-issue1-and-snippets.mjs` 与 `test/v110-batch2-features.mjs`），全量通过 `npm run audit:host` 真实 DSH 宿主兼容性审查（覆盖至 DSH `0.3.0-rc.5`）。
+
+</details>
+
 ## [v1.0.0] - 2026-12-14 · 手机远程推送中枢、7 日效率总览、长任务防休眠与 DSH 0.3.0 适配
 
 首个正式大版本里程碑！坚持零运行时依赖与零开发依赖，补齐「移动端闭环守护、跨会话效率洞察、12 模块可治理设置页、长任务系统保活、SemVer 1.0 安全契约」并完成 DSH `0.3.0-rc.2` 双向兼容适配。

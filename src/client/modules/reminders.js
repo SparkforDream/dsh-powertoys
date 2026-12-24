@@ -9,7 +9,7 @@
  *   3. Windows Desktop taskbar overlay dot via authenticated `POST /powertoys/badge`
  *      (`ITaskbarList3::SetOverlayIcon`, custom color & size, zero terminal flash).
  */
-import { useEffect, useRef } from '../react.js'
+import { useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
 import {
   isFeatureEnabled,
@@ -20,6 +20,7 @@ import {
 import { hubBridgeStore } from '../stores/hub-bridge.js'
 import { notifyBus } from '../stores/notify-bus.js'
 import { claimCrossTabNotification } from '../utils/tab-sync.js'
+import { watchdogAlertsStore } from './watchdog.js'
 
 const BADGE_SIZE_DIAMETER = { sm: 14, md: 20, lg: 26 }
 const FAVICON_SIZE_RATIO = { sm: 0.30, md: 0.42, lg: 0.54 }
@@ -137,27 +138,72 @@ export function applyFaviconBadge(active, color = '#22c55e', size = 'md') {
 }
 
 /**
- * Push a taskbar overlay dot update to the Windows Desktop host (`/powertoys/badge`).
+ * Push a taskbar overlay dot / Win11 four-state progress bar update to the
+ * Windows Desktop host (`/powertoys/badge`).
  * Fails silently on web / unsupported platforms.
+ *
+ * @param {'set'|'clear'|'state'|'focus'} action
+ * @param {object} [prefs] reminders preferences
+ * @param {string} [description] accessible description for the overlay icon
+ * @param {object} [options] optional `{ color, progressState, progressValue, flash }`
  */
-export async function syncHostTaskbarBadge(action, prefs = remindersPrefsStore.getSnapshot().value, description = 'DSH 后台提醒') {
-  const safeAction = action === 'clear' ? 'clear' : (action === 'focus' ? 'focus' : 'set')
+export async function syncHostTaskbarBadge(action, prefs = remindersPrefsStore.getSnapshot().value, description = 'DSH 后台提醒', options = {}) {
+  const safeAction = action === 'clear'
+    ? 'clear'
+    : (action === 'focus' ? 'focus' : (action === 'state' ? 'state' : 'set'))
+  const payload = {
+    action: safeAction,
+    color: options?.color !== undefined ? options.color : prefs.badgeColor,
+    size: resolveBadgePx(prefs.badgeSize),
+    description,
+  }
+  if (options?.progressState !== undefined) payload.progressState = options.progressState
+  if (options?.progressValue !== undefined) payload.progressValue = options.progressValue
+  if (options?.flash !== undefined) payload.flash = options.flash === true
   try {
     const res = await fetch(hostRouteUrl('powertoys/badge'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        action: safeAction,
-        color: prefs.badgeColor,
-        size: resolveBadgePx(prefs.badgeSize),
-        description,
-      }),
+      body: JSON.stringify(payload),
     })
     const body = await res.json().catch(() => null)
     return body ?? { ok: res.ok, supported: false }
   } catch {
     return { ok: false, supported: false, error: 'badge route unavailable' }
   }
+}
+
+/**
+ * Pure decision function mapping the combined session state into the Win11
+ * taskbar four-state progress bar (`TBPFLAG`) + gentle tray flash.
+ *
+ * Priority order (first match wins):
+ *   1. progress bar disabled          -> none
+ *   2. watchdog critical alert        -> error (100%)
+ *   3. pending approval prompt        -> paused (100%) + optional gentle flash
+ *   4. background running session     -> indeterminate
+ *   5. idle                           -> none
+ */
+export function resolveTaskbarVisualState({
+  hasWatchdogError = false,
+  hasPendingApproval = false,
+  hasRunningSession = false,
+  progressEnabled = true,
+  flashOnApproval = false,
+} = {}) {
+  if (progressEnabled === false) {
+    return { progressState: 'none', progressValue: 0, flash: false }
+  }
+  if (hasWatchdogError) {
+    return { progressState: 'error', progressValue: 100, flash: false }
+  }
+  if (hasPendingApproval) {
+    return { progressState: 'paused', progressValue: 100, flash: Boolean(flashOnApproval) }
+  }
+  if (hasRunningSession) {
+    return { progressState: 'indeterminate', progressValue: 0, flash: false }
+  }
+  return { progressState: 'none', progressValue: 0, flash: false }
 }
 
 /**
@@ -289,6 +335,7 @@ export function shouldKeepBadgeLit({ nowUnread, nowPending, blurredDone }) {
 export function RemindersRuntime({ useSessionStatus, useSessions, openSession, getSessionTitle }) {
   const enabled = useFeatureEnabled('reminders')
   const prefs = useRemindersPrefs()
+  const [watchdogCritical, setWatchdogCritical] = useState(() => watchdogAlertsStore.hasCritical())
 
   const statusSummary = useSessionStatus(snapshot => {
     const runningIds = []
@@ -307,6 +354,15 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
     return `${runningIds.join(',')}|${unreadIds.join(',')}|${pendingIds.join(',')}`
   })
 
+  // Watchdog alerts are published by `WatchdogOverlay` into an in-memory
+  // store; subscribe read-only so the taskbar progress bar can show the red
+  // `error` state without opening a second SSE stream.
+  useEffect(() => {
+    const sync = () => setWatchdogCritical(watchdogAlertsStore.hasCritical())
+    sync()
+    return watchdogAlertsStore.subscribe(sync)
+  }, [])
+
   const sessionsById = typeof useSessions === 'function'
     ? useSessions(state => state?.byId ?? null)
     : null
@@ -316,6 +372,7 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
   const prevPendingRef = useRef(new Set())
   const blurredDoneRef = useRef(new Set())
   const badgeActiveRef = useRef(false)
+  const taskbarVisualRef = useRef(null)
   const focusedRef = useRef(isWindowFocused())
   const sessionsRef = useRef(sessionsById)
   const openSessionRef = useRef(openSession)
@@ -357,6 +414,9 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
       if (!stillNeedsBadge && curPrefs.badgeAutoClearOnFocus && badgeActiveRef.current) {
         badgeActiveRef.current = false
         applyFaviconBadge(false, curPrefs.badgeColor, curPrefs.badgeSize)
+        // Only clear the overlay dot; the four-state progress bar is re-synced
+        // by the main effect from the live session/watchdog state.
+        taskbarVisualRef.current = null
         void syncHostTaskbarBadge('clear', curPrefs, '')
       }
     }
@@ -421,8 +481,9 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
       if (badgeActiveRef.current) {
         badgeActiveRef.current = false
         applyFaviconBadge(false, prefs.badgeColor, prefs.badgeSize)
-        void syncHostTaskbarBadge('clear', prefs, '')
+        void syncHostTaskbarBadge('clear', prefs, '', { progressState: 'none' })
       }
+      taskbarVisualRef.current = null
       return
     }
 
@@ -483,25 +544,66 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
     if (wantBadge) {
       badgeActiveRef.current = true
       applyFaviconBadge(true, prefs.badgeColor, prefs.badgeSize)
-      void syncHostTaskbarBadge(
-        'set',
-        prefs,
-        nowPending.size > 0 ? 'DSH 有待确认操作' : 'DSH 有未读完成会话',
-      )
     } else if (badgeActiveRef.current) {
       badgeActiveRef.current = false
       applyFaviconBadge(false, prefs.badgeColor, prefs.badgeSize)
-      void syncHostTaskbarBadge('clear', prefs, '')
+    }
+
+    // Win11 four-state taskbar progress bar + gentle approval flash. Host
+    // spawns a helper process per update, so dedupe strictly on the combined
+    // visual signature (dot + progress + flash).
+    const visual = resolveTaskbarVisualState({
+      hasWatchdogError: watchdogCritical,
+      hasPendingApproval: nowPending.size > 0,
+      hasRunningSession: nowRunning.size > 0,
+      progressEnabled: prefs.taskbarProgressEnabled !== false,
+      flashOnApproval: prefs.taskbarFlashOnApproval !== false,
+    })
+    const visualSignature = `${wantBadge ? 1 : 0}|${visual.progressState}|${visual.progressValue}|${visual.flash ? 1 : 0}|${prefs.badgeColor}|${prefs.badgeSize}`
+    const isIdleInitial = taskbarVisualRef.current === null
+      && !wantBadge
+      && visual.progressState === 'none'
+      && visual.flash !== true
+    if (visualSignature !== taskbarVisualRef.current && !isIdleInitial) {
+      taskbarVisualRef.current = visualSignature
+      if (wantBadge) {
+        void syncHostTaskbarBadge(
+          'set',
+          prefs,
+          nowPending.size > 0 ? 'DSH 有待确认操作' : 'DSH 有未读完成会话',
+          {
+            progressState: visual.progressState,
+            progressValue: visual.progressValue,
+            flash: visual.flash,
+          },
+        )
+      } else if (visual.progressState !== 'none' || visual.flash) {
+        // No dot, but progress bar / flash still wanted: clear the dot and
+        // keep the progress bar in sync via `state`.
+        void syncHostTaskbarBadge('state', prefs, '', {
+          color: 'clear',
+          progressState: visual.progressState,
+          progressValue: visual.progressValue,
+          flash: visual.flash,
+        })
+      } else {
+        void syncHostTaskbarBadge('clear', prefs, '', { progressState: 'none' })
+      }
+    } else if (isIdleInitial) {
+      taskbarVisualRef.current = visualSignature
     }
   }, [
     enabled,
     statusSummary,
+    watchdogCritical,
     prefs.systemNotifyEnabled,
     prefs.systemNotifyOnlyHidden,
     prefs.badgeEnabled,
     prefs.badgeColor,
     prefs.badgeSize,
     prefs.badgeAutoClearOnFocus,
+    prefs.taskbarProgressEnabled,
+    prefs.taskbarFlashOnApproval,
   ])
 
   // Clean up on unmount.
@@ -509,7 +611,10 @@ export function RemindersRuntime({ useSessionStatus, useSessions, openSession, g
     if (badgeActiveRef.current) {
       badgeActiveRef.current = false
       applyFaviconBadge(false)
-      void syncHostTaskbarBadge('clear', remindersPrefsStore.getSnapshot().value, '')
+    }
+    if (taskbarVisualRef.current !== null) {
+      taskbarVisualRef.current = null
+      void syncHostTaskbarBadge('clear', remindersPrefsStore.getSnapshot().value, '', { progressState: 'none' })
     }
   }, [])
 

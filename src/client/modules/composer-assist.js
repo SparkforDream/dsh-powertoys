@@ -124,9 +124,60 @@ export function formatTokenPillText(metrics, minChars = 12) {
   return `${metrics.warnLarge ? '⚠️ ' : ''}~${tokStr} tok · ${charStr} 字`
 }
 
-function draftKeyFor(sessionId) {
-  const id = String(sessionId || '').trim()
-  return `${DRAFT_VAULT_PREFIX}${id || '__new__'}`
+/**
+ * Build the storage key for a per-session draft, returning '' for an empty
+ * session id so callers can NEVER read or write a shared `__new__` slot.
+ */
+export function draftKeyFor(sessionId) {
+  const id = String(sessionId ?? '').trim()
+  if (!id) return ''
+  return `${DRAFT_VAULT_PREFIX}${id}`
+}
+
+/**
+ * Pure state-machine decision for switching sessions (or first entering one).
+ * Keeps an old conversation's text from leaking into another conversation when
+ * the host reuses the same textarea DOM node across navigation.
+ *
+ * @returns {{ action: 'noop'|'clear'|'restore', text: string, showNotice: boolean }}
+ */
+export function reconcileSessionDraftSwitch({
+  prevSessionId,
+  nextSessionId,
+  prevCachedText,
+  currentComposerText,
+  nextSavedDraft,
+}) {
+  const nextSid = String(nextSessionId ?? '').trim()
+  if (!nextSid) return { action: 'noop', text: '', showNotice: false }
+
+  const prevSid = String(prevSessionId ?? '').trim()
+  const current = String(currentComposerText ?? '')
+  const cached = String(prevCachedText ?? '')
+  const saved = String(nextSavedDraft ?? '')
+
+  if (prevSid && prevSid !== nextSid) {
+    if (!current.trim()) {
+      return saved.trim()
+        ? { action: 'restore', text: saved, showNotice: true }
+        : { action: 'noop', text: '', showNotice: false }
+    }
+    if (current.trim() === cached.trim()) {
+      return saved.trim()
+        ? { action: 'restore', text: saved, showNotice: true }
+        : { action: 'clear', text: '', showNotice: false }
+    }
+    return { action: 'noop', text: '', showNotice: false }
+  }
+
+  if (!prevSid) {
+    if (!current.trim() && saved.trim()) {
+      return { action: 'restore', text: saved, showNotice: true }
+    }
+    return { action: 'noop', text: '', showNotice: false }
+  }
+
+  return { action: 'noop', text: '', showNotice: false }
 }
 
 function resolveStorage(customStorage) {
@@ -178,9 +229,10 @@ export function pruneExpiredDrafts(storage, now = Date.now(), maxEntries = DRAFT
 }
 
 export function saveSessionDraft(sessionId, text, storage, now = Date.now()) {
+  const key = draftKeyFor(sessionId)
+  if (!key) return false
   const store = resolveStorage(storage)
   if (!store) return false
-  const key = draftKeyFor(sessionId)
   const str = String(text ?? '')
   if (!str.trim()) {
     try { store.removeItem(key) } catch { /* ignore */ }
@@ -196,9 +248,10 @@ export function saveSessionDraft(sessionId, text, storage, now = Date.now()) {
 }
 
 export function loadSessionDraft(sessionId, storage, now = Date.now()) {
+  const key = draftKeyFor(sessionId)
+  if (!key) return ''
   const store = resolveStorage(storage)
   if (!store) return ''
-  const key = draftKeyFor(sessionId)
   try {
     const raw = store.getItem(key)
     if (!raw) return ''
@@ -216,11 +269,16 @@ export function loadSessionDraft(sessionId, storage, now = Date.now()) {
 }
 
 export function clearSessionDraft(sessionId, storage) {
+  const key = draftKeyFor(sessionId)
+  if (!key) return false
   const store = resolveStorage(storage)
-  if (!store) return
+  if (!store) return false
   try {
-    store.removeItem(draftKeyFor(sessionId))
-  } catch { /* ignore */ }
+    store.removeItem(key)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function readComposerText(el) {
@@ -280,6 +338,8 @@ export function useComposerAssist({ sessionId, draftVaultEnabled, tokenEstimateE
   const [restoredNotice, setRestoredNotice] = useState('')
   const restoredForSessionRef = useRef('')
   const prevTextRef = useRef('')
+  const activeSessionRef = useRef('')
+  const sessionTextCacheRef = useRef(new Map())
 
   useEffect(() => {
     if ((!draftVaultEnabled && !tokenEstimateEnabled) || typeof document === 'undefined') {
@@ -291,47 +351,116 @@ export function useComposerAssist({ sessionId, draftVaultEnabled, tokenEstimateE
     let saveTimer = null
     let noticeTimer = null
     const sid = String(sessionId || '').trim()
+    const cache = sessionTextCacheRef.current
+
+    const updateMetrics = val => {
+      if (tokenEstimateEnabled) setMetrics(estimateMixedTokens(val))
+      else setMetrics(estimateMixedTokens(''))
+    }
+
+    const purgeCurrentDraft = () => {
+      if (!sid) return
+      if (draftVaultEnabled) clearSessionDraft(sid)
+      cache.delete(sid)
+    }
 
     const syncFromComposer = () => {
       const el = locateComposerInput(document)
       const val = readComposerText(el)
-      if (tokenEstimateEnabled) {
-        setMetrics(estimateMixedTokens(val))
-      } else {
-        setMetrics(estimateMixedTokens(''))
-      }
-      if (draftVaultEnabled) {
+      updateMetrics(val)
+      if (draftVaultEnabled && sid) {
         if (!val.trim() && prevTextRef.current.trim()) {
           // Composer just became empty (e.g. user clicked Send button) -> purge immediately.
           clearTimeout(saveTimer)
-          clearSessionDraft(sid)
+          purgeCurrentDraft()
         } else if (val.trim()) {
           clearTimeout(saveTimer)
           saveTimer = setTimeout(() => saveSessionDraft(sid, val), 400)
+          cache.set(sid, val)
+        } else if (!val.trim()) {
+          cache.delete(sid)
         }
+      } else if (sid) {
+        cache.set(sid, val)
       }
       prevTextRef.current = val
     }
 
-    // Attempt per-session draft restoration once when switching to a session whose composer is empty.
-    if (draftVaultEnabled && restoredForSessionRef.current !== sid) {
-      restoredForSessionRef.current = sid
-      const el = locateComposerInput(document)
-      const current = readComposerText(el)
-      if (el && !current.trim()) {
-        const saved = loadSessionDraft(sid)
-        if (saved.trim() && writeComposerText(el, saved)) {
-          prevTextRef.current = saved
-          if (tokenEstimateEnabled) setMetrics(estimateMixedTokens(saved))
-          setRestoredNotice('已恢复草稿')
+    const persistPrevSession = prevSid => {
+      if (!draftVaultEnabled || !prevSid) return
+      const prevText = cache.has(prevSid) ? String(cache.get(prevSid) ?? '') : prevTextRef.current
+      if (String(prevText).trim()) saveSessionDraft(prevSid, prevText)
+      else clearSessionDraft(prevSid)
+      prevTextRef.current = prevText
+    }
+
+    const applyDecision = (el, current, decision) => {
+      if (decision.action === 'restore') {
+        const wrote = el ? writeComposerText(el, decision.text) : false
+        if (wrote || el) {
+          prevTextRef.current = decision.text
+          cache.set(sid, decision.text)
+          updateMetrics(decision.text)
+          setRestoredNotice('已恢复本会话草稿')
           noticeTimer = setTimeout(() => setRestoredNotice(''), 2600)
+          return
         }
-      } else {
         prevTextRef.current = current
-        if (tokenEstimateEnabled) setMetrics(estimateMixedTokens(current))
+        cache.set(sid, current)
+        updateMetrics(current)
+        return
       }
-    } else {
+      if (decision.action === 'clear') {
+        if (el) writeComposerText(el, '')
+        prevTextRef.current = ''
+        cache.set(sid, '')
+        updateMetrics('')
+        return
+      }
+      prevTextRef.current = current
+      cache.set(sid, current)
+      updateMetrics(current)
+    }
+
+    const prevSid = activeSessionRef.current
+    const el = locateComposerInput(document)
+    const current = readComposerText(el)
+
+    if (sid && prevSid && prevSid !== sid) {
+      // Persist the previous session's unsent text before leaving it.
+      persistPrevSession(prevSid)
+      const prevCached = cache.has(prevSid) ? String(cache.get(prevSid) ?? '') : prevTextRef.current
+      const nextSaved = draftVaultEnabled ? loadSessionDraft(sid) : ''
+      const decision = reconcileSessionDraftSwitch({
+        prevSessionId: prevSid,
+        nextSessionId: sid,
+        prevCachedText: prevCached,
+        currentComposerText: current,
+        nextSavedDraft: nextSaved,
+      })
+      activeSessionRef.current = sid
+      restoredForSessionRef.current = sid
+      applyDecision(el, current, decision)
+    } else if (sid && restoredForSessionRef.current !== sid) {
+      // First entry into a valid session: restore only when composer is empty.
+      const nextSaved = draftVaultEnabled ? loadSessionDraft(sid) : ''
+      const decision = reconcileSessionDraftSwitch({
+        prevSessionId: '',
+        nextSessionId: sid,
+        prevCachedText: '',
+        currentComposerText: current,
+        nextSavedDraft: nextSaved,
+      })
+      activeSessionRef.current = sid
+      restoredForSessionRef.current = sid
+      applyDecision(el, current, decision)
+    } else if (sid) {
+      activeSessionRef.current = sid
       syncFromComposer()
+    } else {
+      // No valid session id: never touch shared draft storage keys.
+      prevTextRef.current = current
+      updateMetrics(current)
     }
 
     const onInput = event => {
@@ -353,20 +482,47 @@ export function useComposerAssist({ sessionId, draftVaultEnabled, tokenEstimateE
         const isEditable = target.getAttribute?.('contenteditable') === 'true'
         if (isTextarea || isEditable) {
           clearTimeout(saveTimer)
-          clearSessionDraft(sid)
+          purgeCurrentDraft()
           prevTextRef.current = ''
-          if (tokenEstimateEnabled) setMetrics(estimateMixedTokens(''))
+          updateMetrics('')
         }
       }
     }
 
+    const onSendButtonClick = event => {
+      if (!draftVaultEnabled || !sid) return
+      const target = event?.target
+      if (!target || typeof target.closest !== 'function') return
+      // Ignore PowerToys' own UI buttons.
+      if (target.closest('[class*="dsh-powertoys-"]') !== null) return
+      const button = typeof target.closest === 'function' ? target.closest('button') : null
+      if (button === null) return
+      const label = `${button.getAttribute?.('aria-label') ?? ''} ${button.getAttribute?.('title') ?? ''}`
+      const isSubmit = button.getAttribute?.('type') === 'submit'
+      const isSendLabel = /发送|Send/i.test(label)
+      if (!isSubmit && !isSendLabel) return
+      // Wait one tick for DSH to clear the composer after sending, then purge
+      // the persisted draft so switching away and back can never resurrect it.
+      setTimeout(() => {
+        const composer = locateComposerInput(document)
+        const after = readComposerText(composer)
+        if (after.trim() !== '') return
+        clearTimeout(saveTimer)
+        purgeCurrentDraft()
+        prevTextRef.current = ''
+        updateMetrics('')
+      }, 120)
+    }
+
     document.addEventListener('input', onInput, true)
     document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('click', onSendButtonClick, true)
     return () => {
       clearTimeout(saveTimer)
       clearTimeout(noticeTimer)
       document.removeEventListener('input', onInput, true)
       document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('click', onSendButtonClick, true)
     }
   }, [sessionId, draftVaultEnabled, tokenEstimateEnabled])
 

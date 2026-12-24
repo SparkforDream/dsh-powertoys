@@ -7,7 +7,7 @@
 ```bash
 npm run build        # 将 src/client/** 30 个 ESM 模块拓扑打包为 lib/client.js
 npm run build:check  # 校验源码与 lib/client.js 字节级一致
-npm test             # 运行全部 20 套自动化测试套件（无需额外测试框架）
+npm test             # 运行全部 22 套自动化测试套件（无需额外测试框架）
 npm run audit:host   # 针对本机已安装的 DSH 宿主跑四层真机兼容性审查（纯只读）
 ```
 
