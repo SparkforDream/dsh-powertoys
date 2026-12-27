@@ -296,6 +296,7 @@ $env:DSH_POWERTOYS_NO_KEEP_AWAKE = "1"
 
 完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
+- **[`v1.1.1`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.1)**：回应 Issue #1 后续反馈——移除快捷提示词弹层内常驻的排序按钮与拖拽，统一收敛至设置页并支持按分组筛选与组内重排，同时修复长提示词文案撑破卡片宽度对齐的问题。
 - **[`v1.1.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.0)**：回应 Issue #1 社区反馈——新增快捷提示词条目/分组排序与动态模板变量、Windows 11 任务栏四态进度条、长会话上下文健康预警、Obsidian 一键直写交接笔记与分场景语义提示音，并修复工作区搜索关闭后重复弹出、输入框 0 字隐藏与跨会话草稿串话问题。
 - **[`v1.0.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.0.0)**：首个正式大版本——新增 7 通道手机远程推送中枢、跨会话 7 日 AI 效率总览、长任务运行中自动防休眠保活锁、Settings 2.0（搜索/分类/健康自检/Schema v2 脱敏备份）、离线 HTML 2.0 / 富文本拷贝 / 表格 CSV / 防丢草稿箱 / Token 估算 / Frecency 排序六件套，并完成 DSH `0.3.0-rc.2` 双向兼容适配与多窗口选主/ErrorBoundary 底座加固。
 - **[`v0.9.1`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v0.9.1)**：修复 Windows 用户名含中文时重启/关闭 DSH 脚本探针误判不可用的编码问题。
