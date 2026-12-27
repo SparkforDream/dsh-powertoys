@@ -120,7 +120,7 @@ New-Item -ItemType Junction `
 | --- | --- | --- |
 | **会话耗时与 7 日总览** (`duration`) | 会话头部徽章 | 实时展示扣除审批与提问等待后的 AI 实际工作时长；点开可在 **「本会话耗时分解」** 与 **「7 日 AI 效率总览（SVG 柱状图 + Top 5 活跃会话）」** 间切换 |
 | **工作区目录按钮** (`explorer`) | 会话头部文件夹按钮 | 一键在系统文件管理器（Explorer / Finder / Files）中打开当前会话项目目录（自动跟踪动态 `workingDirectory` 投影） |
-| **会话查找与跨会话检索** (`find`) | 头部放大镜 / 快捷键 | 跨会话异步 `.jsonl.zstd` 检索（含三级上下文预览与一键跳达定位）+ 页内 `StaticRange` 高亮查找 + 液态玻璃大纲抽屉（提问 / 报错 / **★ 书签**） |
+| **会话内查找与大纲导航** (`find`) | 头部放大镜 / 快捷键 | 页内 `StaticRange` 高亮查找（当前会话 / 整页）+ 液态玻璃大纲抽屉（提问 / 报错 / **★ 书签**）+ 原生侧栏搜索跳转自动高亮联动 |
 | **多格式导出与内容工具** (`exportMd`) | 会话头部下载按钮 | 导出纯净 `.md` / 离线 HTML 2.0（暗亮主题切换、代码一键复制、打印优化）/ 结构化 `.json`（支持轮次区间裁切），支持一键直写 Obsidian 交接笔记，并内建双格式富文本复制与表格一键导出带 BOM CSV |
 | **刷新与控制菜单** (`reload`) | 会话头部刷新按钮 | 液态玻璃菜单集中提供「刷新页面」「重启 DSH（桌面端专属）」「关闭 DSH」，带二次确认与 WSH/WMI 可用性显式诊断 |
 | **需要确认时重复提醒** (`alert`) | 设置 → DSH PowerToys | 出现审批或提问弹窗时立即响铃并按设定间隔重复提醒，处理后自动停止；内置经典铃声与分场景语义音效（带防疲劳微抖动），支持导入 4 MB 以内本地音频与音量调节 |
@@ -221,14 +221,14 @@ DSH PowerToys 采用 **零外部依赖** 的宿主路由 + 模块化 ESM 前端�
 │       ├── keep-awake.js        # /powertoys/keep-awake 长任务防休眠保活锁
 │       ├── lifecycle.js         # /powertoys/lifecycle 进程重启与关闭路由
 │       ├── remote-notify.js     # /powertoys/remote-notify 7 通道手机远程推送路由
-│       ├── search.js            # /powertoys/search 跨会话异步 .zstd 全文检索路由
 │       ├── shutdown.js          # /powertoys/shutdown 电源路由与 hiberfil.sys 检测
 │       ├── stats-projection.js  # 会话事件流耗时投影（powertoysStats）
 │       ├── stats-summary.js     # /powertoys/stats-summary 7 日 AI 效率汇总路由
 │       ├── taskbar-badge.js     # /powertoys/badge Windows 任务栏圆点覆盖路由
 │       ├── updater.js           # /powertoys/update 插件一键检查与更新路由
 │       ├── watchdog-detector.js # 跨模型/中英混合词元思考退化与发散检测算法
-│       └── watchdog.js          # /powertoys/watchdog/* 只读旁路监听与 SSE 推送
+│       ├── watchdog.js          # /powertoys/watchdog/* 只读旁路监听与 SSE 推送
+│       └── zstd-sessions.js     # 多帧 .jsonl.zstd 解压与会话日志解析公共工具
 ├── src/client/
 │   ├── index.js                 # 前端模块注册入口（含全槽位 ErrorBoundary 隔离）
 │   ├── constants.js             # 模块清单与存储键定义
@@ -296,6 +296,7 @@ $env:DSH_POWERTOYS_NO_KEEP_AWAKE = "1"
 
 完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
+- **[`v1.1.2`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.2)**：面向 DSH `0.4.0` 原生会话全文搜索减负——移除自建跨会话搜索后端（`/powertoys/search`）与弹层抽屉，保留单会话页内高亮、大纲/书签与原生侧栏搜索跳转自动高亮联动。
 - **[`v1.1.1`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.1)**：回应 Issue #1 后续反馈——移除快捷提示词弹层内常驻的排序按钮与拖拽，统一收敛至设置页并支持按分组筛选与组内重排，同时修复长提示词文案撑破卡片宽度对齐的问题。
 - **[`v1.1.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.0)**：回应 Issue #1 社区反馈——新增快捷提示词条目/分组排序与动态模板变量、Windows 11 任务栏四态进度条、长会话上下文健康预警、Obsidian 一键直写交接笔记与分场景语义提示音，并修复工作区搜索关闭后重复弹出、输入框 0 字隐藏与跨会话草稿串话问题。
 - **[`v1.0.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.0.0)**：首个正式大版本——新增 7 通道手机远程推送中枢、跨会话 7 日 AI 效率总览、长任务运行中自动防休眠保活锁、Settings 2.0（搜索/分类/健康自检/Schema v2 脱敏备份）、离线 HTML 2.0 / 富文本拷贝 / 表格 CSV / 防丢草稿箱 / Token 估算 / Frecency 排序六件套，并完成 DSH `0.3.0-rc.2` 双向兼容适配与多窗口选主/ErrorBoundary 底座加固。

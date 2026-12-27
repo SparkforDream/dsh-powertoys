@@ -591,7 +591,7 @@ async function runLayer2HttpSmoke(auditor) {
         })
 
         // All GET routes real HTTP 200 check
-        await auditor.check(L, `routes-get-${mode}`, `[${mode}] 全部 11 项 GET 路由真实 HTTP 连通实测`, async () => {
+        await auditor.check(L, `routes-get-${mode}`, `[${mode}] 全部 10 项 GET 路由真实 HTTP 连通实测`, async () => {
           const targets = [
             ['/powertoys/diagnostics', j => Boolean(j.platform)],
             ['/powertoys/keep-awake', j => j.ok === true && typeof j.supported === 'boolean'],
@@ -599,7 +599,6 @@ async function runLayer2HttpSmoke(auditor) {
             ['/powertoys/update', j => j.ok === true],
             ['/powertoys/remote-notify', j => j.ok === true && Array.isArray(j.providers) && j.providers.length === 7],
             ['/powertoys/stats-summary?days=7', j => typeof j === 'object' && j !== null],
-            ['/powertoys/search?q=0.3.0', j => j.ok === true || Array.isArray(j.hits) || Array.isArray(j.results)],
             ['/powertoys/shutdown', j => typeof j.platform === 'string'],
             ['/powertoys/badge', j => j.ok === true],
             ['/powertoys/watchdog/state', j => typeof j === 'object' && j !== null],
@@ -621,7 +620,7 @@ async function runLayer2HttpSmoke(auditor) {
               throw new Error(`GET ${pathAndQuery} 响应体结构异常: ${JSON.stringify(json).slice(0, 160)}`)
             }
           }
-          return '11/11 GET 路由返回 HTTP 200 且响应结构与 HTML 2.0 离线约束通过'
+          return '10/10 GET 路由返回 HTTP 200 且响应结构与 HTML 2.0 离线约束通过'
         })
 
         // Watchdog SSE real stream + POST config/dismiss check (only needed once on 0.3.0)
@@ -739,7 +738,7 @@ async function runLayer3RealSessionReplay(auditor, opts) {
     return
   }
 
-  const { decompressAllZstdFramesAsync, searchDiskColdSessionsAsync } = await import('../lib/host/search.js')
+  const { decompressAllZstdFramesAsync } = await import('../lib/host/zstd-sessions.js')
   const { powertoysStatsDefinition } = await import('../lib/host/stats-projection.js')
   const { renderSessionExport } = await import('../lib/host/export-md.js')
   const { computeStatsSummary } = await import('../lib/host/stats-summary.js')
@@ -786,24 +785,6 @@ async function runLayer3RealSessionReplay(auditor, opts) {
       }
     }
     return `回放 ${files.length} 份会话（格式 ${[...versions].join('/')}，共 ${totalEvents} 条事件 / ${totalTurns} 轮），状态/视图校验与三格式导出全部通过`
-  })
-
-  await auditor.check(L, 'cold-search-perf', '真实冷盘跨会话异步搜索与耗时检测', async () => {
-    const t0 = Date.now()
-    const hits = await searchDiskColdSessionsAsync(sessionsRoot, 'dsh', {
-      limit: 5,
-      seen: new Set(),
-      archivedIds: new Set(),
-      projCache: new Map(),
-    })
-    const dt = Date.now() - t0
-    if (!Array.isArray(hits)) throw new Error('searchDiskColdSessionsAsync 未返回数组')
-    const status = dt > 8000 ? 'WARN' : 'PASS'
-    return {
-      status,
-      detail: `命中 ${hits.length} 条会话，耗时 ${dt}ms`,
-      remediation: status === 'WARN' ? '磁盘冷会话较多导致冷扫描偏慢，可继续推进摘要缓存或索引优化' : '',
-    }
   })
 
   await auditor.check(L, 'stats-summary-real', '真实 7 日效率统计汇总实测', async () => {

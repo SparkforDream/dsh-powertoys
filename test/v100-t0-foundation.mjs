@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
-import { decompressAllZstdFramesAsync, searchDiskColdSessionsAsync } from '../lib/host/search.js'
+import { decompressAllZstdFramesAsync, pickSessionLogFile } from '../lib/host/zstd-sessions.js'
 import { createTabSyncCoordinator } from '../src/client/utils/tab-sync.js'
 
 console.log('v1.0.0 T0 foundation checks:')
@@ -21,51 +21,27 @@ function ok(name) {
   console.log(`PASS  ${name}`)
 }
 
-// 1. Async multi-frame Zstd cold search + subagent exclusion
+// 1. Async multi-frame Zstd decompression + dynamic log file picking
 {
-  const root = mkdtempSync(join(tmpdir(), 'pt-t0-search-'))
-  try {
-    const wsDir = join(root, 'ws-alpha')
-    const s1Dir = join(wsDir, 'session-t0-main')
-    const s2Dir = join(wsDir, 'session-t0-sub')
-    mkdirSync(s1Dir, { recursive: true })
-    mkdirSync(s2Dir, { recursive: true })
-
-    const frame1 = zstdCompressSync(Buffer.from(
-      `${JSON.stringify({ id: 'session-t0-main', cwd: 'D:\\demo\\proj', title: '架构讨论', updatedAt: 1700000002000 })}\n`,
-      'utf8',
-    ))
-    const frame2 = zstdCompressSync(Buffer.from(
-      `${JSON.stringify({ type: 'user/message', seq: 11, time: 1700000002100, surfaceOp: 'append', data: { turn: 1, content: '排查多窗口并发锁与异步解压链路' } })}\n`
-      + `${JSON.stringify({ type: 'assistant/message', seq: 12, time: 1700000002200, surfaceOp: 'append', data: { turn: 1, content: '已完成异步并发扫描与缓存优化。' } })}\n`,
-      'utf8',
-    ))
-    const multiFrameBuf = Buffer.concat([frame1, frame2])
-    const decoded = await decompressAllZstdFramesAsync(multiFrameBuf)
-    assert.ok(decoded.includes('异步并发扫描'), 'async multi-frame zstd must decode appended frames')
-    writeFileSync(join(s1Dir, 'session.v4.jsonl.zstd'), multiFrameBuf)
-
-    const subBuf = zstdCompressSync(Buffer.from(
-      `${JSON.stringify({ id: 'session-t0-sub', cwd: 'D:\\demo\\proj', origin: 'subagent', title: '子代理' })}\n`
-      + `${JSON.stringify({ type: 'assistant/message', seq: 2, surfaceOp: 'append', data: { content: '异步并发扫描-应被过滤' } })}\n`,
-      'utf8',
-    ))
-    writeFileSync(join(s2Dir, 'session.v4.jsonl.zstd'), subBuf)
-
-    const hits = await searchDiskColdSessionsAsync(root, '异步并发扫描', {
-      limit: 10,
-      seen: new Set(),
-      archivedIds: new Set(),
-      projCache: new Map(),
-    })
-    assert.equal(hits.length, 1, 'should find exactly 1 visible user session and skip subagent')
-    assert.equal(hits[0].sessionId, 'session-t0-main')
-    assert.equal(hits[0].matchSeq, 12)
-    assert.ok(hits[0].matches.length >= 1)
-    ok('async multi-frame .zstd cold search finds CJK hits off-main-thread and skips subagents')
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
+  const frame1 = zstdCompressSync(Buffer.from(
+    `${JSON.stringify({ id: 'session-t0-main', cwd: 'D:\\demo\\proj', title: '架构讨论', updatedAt: 1700000002000 })}\n`,
+    'utf8',
+  ))
+  const frame2 = zstdCompressSync(Buffer.from(
+    `${JSON.stringify({ type: 'user/message', seq: 11, time: 1700000002100, surfaceOp: 'append', data: { turn: 1, content: '排查多窗口并发锁与异步解压链路' } })}\n`
+    + `${JSON.stringify({ type: 'assistant/message', seq: 12, time: 1700000002200, surfaceOp: 'append', data: { turn: 1, content: '已完成异步并发扫描与缓存优化。' } })}\n`,
+    'utf8',
+  ))
+  const multiFrameBuf = Buffer.concat([frame1, frame2])
+  const decoded = await decompressAllZstdFramesAsync(multiFrameBuf)
+  assert.ok(decoded.includes('异步并发扫描'), 'async multi-frame zstd must decode appended frames')
+  assert.ok(decoded.includes('架构讨论'), 'async multi-frame zstd must preserve first frame header')
+  assert.equal(
+    pickSessionLogFile(['_concat.jsonl', 'session.v4.jsonl.zstd'], '.', () => ({ mtimeMs: 100 })),
+    'session.v4.jsonl.zstd',
+    'real session log takes precedence over _concat.jsonl at equal mtime',
+  )
+  ok('async multi-frame .zstd decompression decodes appended frames off-main-thread')
 }
 
 // 2. Multi-window leader election (Web Locks) + failover + BroadcastChannel dedupe & config hot-sync

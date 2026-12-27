@@ -1081,6 +1081,8 @@ function loadBundleRuntime(initialStorage = {}) {
   await host.flush()
   const searchInput = findNodes(bar.tree, n => n.type === 'input')[0]
   assert.ok(searchInput, 'FindBar renders input when opened')
+  assert.equal(findNodes(bar.tree, n => n.props?.['data-powertoys-cross-toggle'] === 'true').length, 0, 'FindBar omits removed cross-session search toggle')
+  assert.equal(findNodes(bar.tree, n => n.props?.['data-powertoys-cross-drawer'] === 'true').length, 0, 'FindBar omits removed cross-session search drawer')
   searchInput.props.onChange({ target: { value: 'hello world' } })
   await host.flush()
 

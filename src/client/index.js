@@ -236,88 +236,10 @@ export function apply(ctx) {
       const title = typeof row?.title === 'string' ? row.title.trim() : ''
       return title
     }
-    const resolveSessionMeta = sessionId => {
-      if (!sessionId) return null
-      const sessionsSvc = getSessionsService()
-      const byId = sessionsSvc?.list?.getSnapshot?.()?.byId ?? null
-      const row = byId?.[sessionId] ?? null
-      const wsSvc = getService('workspaces')
-      const archivedList = wsSvc?.list?.getSnapshot?.()?.archivedSessionIds
-      const archived = Array.isArray(archivedList) && archivedList.includes(sessionId)
-      return {
-        exists: byId === null ? true : row !== null,
-        title: typeof row?.title === 'string' ? row.title.trim() : '',
-        archived,
-      }
-    }
-    const unarchiveAndOpenSession = async (sessionId, isArchived) => {
-      if (!sessionId) return
-      if (isArchived) {
-        const wsSvc = getService('workspaces')
-        if (typeof wsSvc?.unarchiveSession === 'function') {
-          try {
-            await wsSvc.unarchiveSession(sessionId)
-          } catch { /* ignore */ }
-        }
-      }
-      openWorkspaceSession(sessionId)
-    }
 
-    const loadSessionHistory = async (sessionId, opts = {}) => {
-      if (!sessionId) return { ok: false, hasMore: false, reason: 'no-session-id' }
-      const mode = typeof opts === 'number' ? 'through' : (opts?.mode || 'older')
-      const targetSeq = typeof opts === 'number' ? opts : opts?.seq
-      const sessionsSvc = getSessionsService()
-      if (typeof sessionsSvc?.binding !== 'function') {
-        return { ok: false, hasMore: false, reason: 'no-sessions' }
-      }
-      let liveSession = null
-      for (let i = 0; i < 32; i += 1) {
-        const binding = sessionsSvc.binding(sessionId)
-        if (binding?.session) {
-          liveSession = binding.session
-          break
-        }
-        await new Promise(r => setTimeout(r, 90))
-      }
-      if (!liveSession) return { ok: false, hasMore: false, reason: 'binding-timeout' }
-
-      // Wait briefly if initial session snapshot is still loading
-      for (let w = 0; w < 22; w += 1) {
-        const snap = liveSession.getSnapshot?.()
-        if (!snap || snap.loading !== true) break
-        await new Promise(r => setTimeout(r, 100))
-      }
-
-      if (mode === 'through' && Number.isFinite(targetSeq) && typeof liveSession.loadThrough === 'function') {
-        try {
-          await liveSession.loadThrough(targetSeq)
-          const snap = liveSession.getSnapshot?.()
-          return { ok: true, method: 'loadThrough', hasMore: snap ? snap.hasMore !== false : true }
-        } catch {
-          // Fall through to loadOlder below
-        }
-      }
-      if (typeof liveSession.loadOlder === 'function') {
-        const beforeSnap = liveSession.getSnapshot?.()
-        if (beforeSnap && beforeSnap.hasMore === false) {
-          return { ok: true, method: 'loadOlder', hasMore: false }
-        }
-        await liveSession.loadOlder()
-        const afterSnap = liveSession.getSnapshot?.()
-        return { ok: true, method: 'loadOlder', hasMore: afterSnap ? afterSnap.hasMore !== false : true }
-      }
-      return { ok: false, hasMore: false, reason: 'no-loader' }
-    }
-
-    const FindBarBound = () => FindBar({
-      openSession: unarchiveAndOpenSession,
-      getSessionMeta: resolveSessionMeta,
-      loadSessionHistory,
-    })
     yield registerIsolatedSlot(
       { name: 'shell.overlay', id: FIND_BAR_ID },
-      FindBarBound,
+      FindBar,
     )
     // Renders nothing; its job is to keep the alert timer alive frame-wide
     // rather than inside one session view.

@@ -31,7 +31,7 @@ import {
   normalizeBadgeSizePx,
   registerTaskbarBadgeRoute,
 } from '../lib/host/taskbar-badge.js'
-import { registerSearchRoute, searchAllSessions } from '../lib/host/search.js'
+import { decompressAllZstdFrames, pickSessionLogFile, resolveDiskSessionsDir } from '../lib/host/zstd-sessions.js'
 import { notifyBus } from '../src/client/stores/notify-bus.js'
 import { evaluateReminderTransition, shouldKeepBadgeLit } from '../src/client/modules/reminders.js'
 import { extractWorkspaceSearchQuery } from '../src/client/modules/find.js'
@@ -519,146 +519,27 @@ function makeEvents() {
   console.log('PASS  versioned config export/import round-trip, validation guards, and 3 presets')
 }
 
-/* ---------------- 6. Cross-session full-text search route ---------------- */
+/* ---------------- 6. Multi-frame Zstd & session log picker ---------------- */
 
 {
-  const fakeScope = {
-    sessionQuery: {
-      async listSessions() {
-        return [
-          { header: { id: 's-arch', title: '无关标题的旧对话', cwd: 'D:\\lab', updatedAt: 1000 } },
-          { header: { id: 's-subagent', cwd: undefined, updatedAt: 1500 } },
-          { header: { id: 's-title', title: 'Linux 运维手册', cwd: 'D:\\ops', updatedAt: 2000 } },
-        ]
-      },
-      async searchSessions({ query }) {
-        if (query === '实验讲义') {
-          return {
-            items: [
-              {
-                header: { id: 's-subagent', cwd: undefined, updatedAt: 1500 },
-                bestMatch: { sessionId: 's-subagent', type: 'assistant/message', surface: 'current', snippet: '子代理内部实验讲义' },
-              },
-              {
-                header: { id: 's-arch', title: '无关标题的旧对话', cwd: 'D:\\lab', updatedAt: 1000 },
-                bestMatch: { sessionId: 's-arch', type: 'user/message', surface: 'current', snippet: '帮我整理一下这份实验讲义的重点' },
-              },
-            ],
-          }
-        }
-        return { items: [] }
-      },
-    },
-    workspaceRegistry: {
-      getArchivedSessionIds: () => ['s-arch'],
-    },
-    sessions: {
-      get: () => undefined,
-      list: () => [],
-    },
-  }
-
-  const res = await searchAllSessions(fakeScope, '实验讲义', { skipDiskFallback: true })
-  assert.equal(res.ok, true)
-  assert.equal(res.engine, 'sessionQuery')
-  assert.equal(res.items.length, 1)
-  assert.equal(res.items[0].sessionId, 's-arch')
-  assert.equal(res.items[0].archived, true)
-  assert.ok(res.items[0].snippet.includes('实验讲义'))
-
-  // Route test
-  let searchRoute = null
-  registerSearchRoute({
-    inject(_deps, fn) {
-      fn({
-        connection: { requestRejection: () => undefined },
-        webServer: {
-          register(entry) {
-            searchRoute = entry
-            return () => {}
-          },
-        },
-        effect(cb) { cb() },
-      })
-    },
-  }, { scope: fakeScope, skipDiskFallback: true })
-
-  let statusCode = 0
-  let rawBody = ''
-  await searchRoute.handler(
-    { method: 'GET', url: '/powertoys/search?q=%E5%AE%9E%E9%AA%8C%E8%AE%B2%E4%B9%89' },
-    {
-      set statusCode(v) { statusCode = v },
-      get statusCode() { return statusCode },
-      setHeader() {},
-      end: chunk => { rawBody = String(chunk ?? '') },
-    },
-  )
-  assert.equal(statusCode, 200)
-  const parsed = JSON.parse(rawBody)
-  assert.equal(parsed.ok, true)
-  assert.equal(parsed.items[0].sessionId, 's-arch')
-
-  // Verify strict Cordis Proxy that throws on direct property access still succeeds via `.get()`
-  const strictCordisProxy = new Proxy({ get: key => fakeScope[key] }, {
-    get(target, prop) {
-      if (prop === 'get') return target.get
-      throw new Error(`Cordis un-injected direct property access: ${String(prop)}`)
-    },
-  })
-  const strictRes = await searchAllSessions(strictCordisProxy, '实验讲义', { skipDiskFallback: true })
-  assert.equal(strictRes.ok, true)
-  assert.equal(strictRes.items.length, 1)
-
-  // Verify cold on-disk `.jsonl.zstd` scanner finds CJK substrings across restarted sessions & excludes subagents
-  const tmpSessions = mkdtempSync(join(tmpdir(), 'dsh-pt-search-'))
+  const tmpSessions = mkdtempSync(join(tmpdir(), 'dsh-pt-zstd-'))
   try {
-    const wsDir = join(tmpSessions, '--D-workspace--')
-    const userDir = join(wsDir, 'sess-cold-1')
-    const subDir = join(wsDir, 'sess-sub-1')
-    mkdirSync(userDir, { recursive: true })
-    mkdirSync(subDir, { recursive: true })
-    const fakeToken = ['ghp', '1234567890abcdefghij123456'].join('_')
-    const userLines = [
-      JSON.stringify({ type: 'session', version: 4, id: 'sess-cold-1', cwd: 'D:\\workspace', createdAt: 1000, delegationDepth: 0 }),
-      JSON.stringify({ type: 'user/message', seq: 1, time: 2000, surfaceOp: 'append', data: { turn: 1, content: `第一轮：帮我整理这份实验讲义的核心公式 token ${fakeToken}` } }),
-      JSON.stringify({ type: 'assistant/message', seq: 2, time: 3000, surfaceOp: 'append', data: { turn: 2, content: '第二轮：已根据实验讲义补全串口配置说明' } }),
-    ].join('\n')
-    const subLines = [
-      JSON.stringify({ type: 'session', version: 4, id: 'sess-sub-1', cwd: 'D:\\workspace', parentSession: 'sess-cold-1', origin: 'subagent', createdAt: 1000 }),
-      JSON.stringify({ type: 'assistant/message', seq: 1, time: 2000, surfaceOp: 'append', data: { content: '子代理里也提到了实验讲义' } }),
-    ].join('\n')
-    writeFileSync(join(userDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(userLines, 'utf8')))
-    writeFileSync(join(subDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(subLines, 'utf8')))
+    const frame1 = zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'session', version: 4, id: 's-1' })}\n`, 'utf8'))
+    const frame2 = zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'user/message', seq: 1, data: { content: '多帧解压验证' } })}\n`, 'utf8'))
+    const decoded = decompressAllZstdFrames(Buffer.concat([frame1, frame2]))
+    assert.ok(decoded.includes('s-1') && decoded.includes('多帧解压验证'))
 
-    const coldRes = await searchAllSessions({}, '实验讲义', { sessionsDir: tmpSessions })
-    assert.equal(coldRes.ok, true)
-    assert.equal(coldRes.items.length, 1)
-    assert.equal(coldRes.items[0].sessionId, 'sess-cold-1')
-    assert.equal(coldRes.items[0].matchSeq, 2)
-    assert.equal(coldRes.items[0].matchCount, 2)
-    assert.equal(coldRes.items[0].matches.length, 2)
-    assert.ok(coldRes.items[0].matches[1].snippet.includes('实验讲义'))
-    assert.ok(!coldRes.items[0].matches[1].snippet.includes(fakeToken))
-
-    // Verify sessionQuery hits without bestMatch.seq get enriched with disk matchSeq + matches[]
-    const sqRes = await searchAllSessions({
-      sessionQuery: {
-        listSessions: async () => [{ header: { id: 'sess-cold-1', cwd: 'D:\\workspace', delegationDepth: 0 } }],
-        searchSessions: async () => ({
-          items: [{ header: { id: 'sess-cold-1', cwd: 'D:\\workspace', delegationDepth: 0 }, bestMatch: { snippet: '实验讲义', type: 'user/message' } }],
-        }),
-      },
-    }, '实验讲义', { sessionsDir: tmpSessions })
-    assert.equal(sqRes.ok, true)
-    assert.equal(sqRes.items[0].sessionId, 'sess-cold-1')
-    assert.equal(sqRes.items[0].matchSeq, 2)
-    assert.equal(sqRes.items[0].matchCount, 2)
-    assert.equal(sqRes.items[0].matches.length, 2)
+    const picked = pickSessionLogFile(
+      ['_concat.jsonl', 'session.v3.jsonl.zstd', 'session.v5.jsonl.zstd'],
+      tmpSessions,
+      p => ({ mtimeMs: p.endsWith('v5.jsonl.zstd') ? 2000 : 1000 }),
+    )
+    assert.equal(picked, 'session.v5.jsonl.zstd')
+    assert.equal(resolveDiskSessionsDir({ sessionsDir: tmpSessions }), tmpSessions)
   } finally {
     rmSync(tmpSessions, { recursive: true, force: true })
   }
-  console.log('PASS  /powertoys/search finds cold on-disk .zstd CJK matches after restart, enriches matchSeq, and skips subagents')
+  console.log('PASS  zstd-sessions decompresses multi-frame .zstd logs and picks newest session file dynamically')
 }
 
 console.log('\nALL V0.9.0 FEATURE CHECKS PASSED (6)')

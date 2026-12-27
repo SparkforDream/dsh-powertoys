@@ -3,7 +3,7 @@
  * Module ③: In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
  */
 import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
-import { FIND_DISMISS_EVENT, FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, hostRouteUrl } from '../constants.js'
+import { FIND_DISMISS_EVENT, FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT } from '../constants.js'
 import { OutlineIcon, SearchIcon, StarIcon } from '../icons.js'
 import { bookmarksStore, findPrefsStore, isFeatureEnabled, useBookmarks, useFeatureEnabled, useFindPrefs, useHubMode } from '../stores/config.js'
 import { useSlotConcealed } from '../stores/hub-bridge.js'
@@ -411,36 +411,13 @@ function jumpToOutlineItem(item) {
   }
 }
 
-function renderHighlightedSnippet(snippet, query) {
-  const text = String(snippet ?? '')
-  const q = String(query ?? '').trim()
-  if (!q) return text
-  const lower = text.toLowerCase()
-  const qLower = q.toLowerCase()
-  const idx = lower.indexOf(qLower)
-  if (idx === -1) return text
-  return [
-    text.slice(0, idx),
-    React.createElement('mark', { key: 'm', className: 'dsh-powertoys-cross-mark' }, text.slice(idx, idx + q.length)),
-    text.slice(idx + q.length),
-  ]
-}
-
-export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}) {
+export function FindBar() {
   const enabled = useFeatureEnabled('find')
   const findPrefs = useFindPrefs()
   const bookmarks = useBookmarks()
   const outlineAllowed = enabled && findPrefs.outlineEnabled !== false
   const [open, setOpen] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
-  const [crossOpen, setCrossOpen] = useState(false)
-  const [crossIncludeArchived, setCrossIncludeArchived] = useState(true)
-  const [crossItems, setCrossItems] = useState([])
-  const [crossBusy, setCrossBusy] = useState(false)
-  const [crossError, setCrossError] = useState('')
-  const [crossHasMore, setCrossHasMore] = useState(false)
-  const [expandedCrossId, setExpandedCrossId] = useState('')
-  const [jumpStatus, setJumpStatus] = useState('')
   const [outlineFilter, setOutlineFilter] = useState('all')
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
@@ -459,13 +436,6 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
   queryRef.current = query
   const inputRef = useRef(null)
   const rangesRef = useRef([])
-  const openSessionRef = useRef(openSession)
-  const getSessionMetaRef = useRef(getSessionMeta)
-  const loadSessionHistoryRef = useRef(loadSessionHistory)
-  const jumpTokenRef = useRef(0)
-  openSessionRef.current = openSession
-  getSessionMetaRef.current = getSessionMeta
-  loadSessionHistoryRef.current = loadSessionHistory
 
   // The shortcut and the header button both publish this event; a seed
   // carries the text the user already had selected, so opening the bar over
@@ -497,80 +467,9 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
     if (enabled) return
     if (open) setOpen(false)
     if (outlineOpen) setOutlineOpen(false)
-    if (crossOpen) setCrossOpen(false)
     rangesRef.current = []
     paint([], 0)
-  }, [enabled, open, outlineOpen, crossOpen])
-
-  // Debounced cross-session full-text search via `/powertoys/search` (reuses
-  // DSH's native `sessionQuery`, including archived sessions and body text).
-  useEffect(() => {
-    if (!enabled || !open || !crossOpen) return undefined
-    const q = query.trim()
-    if (!q) {
-      setCrossItems([])
-      setCrossBusy(false)
-      setCrossError('')
-      setCrossHasMore(false)
-      return undefined
-    }
-    let cancelled = false
-    setCrossBusy(true)
-    setCrossError('')
-    const timer = setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({ q, limit: '25' })
-        const res = await fetch(hostRouteUrl(`powertoys/search?${params.toString()}`))
-        if (cancelled) return
-        if (!res.ok) {
-          setCrossItems([])
-          setCrossError(res.status === 404 ? '请重启 DSH 以启用跨会话搜索后端路由' : `搜索失败（HTTP ${res.status}）`)
-          setCrossBusy(false)
-          return
-        }
-        const body = await res.json().catch(() => null)
-        if (cancelled) return
-        if (body && Array.isArray(body.items)) {
-          const enriched = []
-          for (const raw of body.items) {
-            const meta = typeof getSessionMetaRef.current === 'function'
-              ? getSessionMetaRef.current(raw.sessionId)
-              : null
-            const realTitle = (meta?.title || '').trim()
-            enriched.push({
-              ...raw,
-              title: realTitle || (raw.title && raw.title !== '未命名会话' ? raw.title : (raw.snippet ? raw.snippet.replace(/^…/, '').slice(0, 32) : '未命名会话')),
-              archived: meta ? meta.archived === true : raw.archived === true,
-            })
-          }
-          setCrossItems(enriched)
-          setCrossHasMore(body.hasMore === true)
-          // Cold-session scanning needs `zlib.zstdDecompressSync`. When the
-          // runtime lacks it, only open sessions are searchable and an empty
-          // result would otherwise read as "no matches anywhere".
-          setCrossError(
-            body.coldSearchSupported === false
-              ? '当前运行时不支持 zstd 解压，仅搜索已打开的会话（未打开的历史会话不参与）'
-              : '',
-          )
-        } else {
-          setCrossItems([])
-          setCrossError('跨会话搜索返回格式异常')
-        }
-      } catch {
-        if (!cancelled) {
-          setCrossItems([])
-          setCrossError('跨会话搜索请求失败')
-        }
-      } finally {
-        if (!cancelled) setCrossBusy(false)
-      }
-    }, 200)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [enabled, open, crossOpen, query])
+  }, [enabled, open, outlineOpen])
 
   // Disabling the outline sub-toggle closes only the outline drawer while
   // keeping in-conversation find running undisturbed.
@@ -639,7 +538,7 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
   // would run against the previous array and leave the focused hit
   // thousands of pixels off screen (measured: -2576 px).
   useEffect(() => {
-    if (!enabled || !open || crossOpen) {
+    if (!enabled || !open) {
       rangesRef.current = []
       setCount(0)
       setScopeFallback(false)
@@ -671,14 +570,11 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
     // it re-centres the hit continuously and the reader cannot scroll away.
     // Only `navigation` (an explicit step, a new query, or the bar opening)
     // is allowed to move the viewport.
-  }, [enabled, open, crossOpen, query, wholePage, revision, index])
+  }, [enabled, open, query, wholePage, revision, index])
 
   const close = useCallback(() => {
-    jumpTokenRef.current += 1
-    setJumpStatus('')
     setOpen(false)
     setOutlineOpen(false)
-    setCrossOpen(false)
     invalidateTextNodeCache()
     paint([], 0)
     rangesRef.current = []
@@ -797,10 +693,6 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
       ? outlineWithKeys.filter(item => bookmarkSet.has(item.bookmarkKey))
       : outlineWithKeys.filter(item => item.kind === outlineFilter)
 
-  const visibleCrossItems = crossIncludeArchived
-    ? crossItems
-    : crossItems.filter(item => !item.archived)
-
   return React.createElement('div', { className: 'dsh-powertoys-find-wrap' },
     React.createElement('div', {
       className: 'dsh-powertoys-bar',
@@ -812,13 +704,9 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
         ref: inputRef,
         type: 'text',
         value: query,
-        placeholder: crossOpen
-          ? '跨会话全文搜索（含正文与已归档）…'
-          : (wholePage ? '在当前页面查找…' : '在当前会话中查找…'),
+        placeholder: wholePage ? '在当前页面查找…' : '在当前会话中查找…',
         'aria-label': '查找内容',
         onChange: event => {
-          jumpTokenRef.current += 1
-          setJumpStatus('')
           setQuery(event.target.value)
           setIndex(0)
           setNavigation(value => value + 1)
@@ -826,27 +714,25 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
       }),
       React.createElement('span', {
         className: 'dsh-powertoys-count',
-        'data-empty': query !== '' && !jumpStatus && (crossOpen ? crossItems.length === 0 && !crossBusy : count === 0) ? 'true' : 'false',
+        'data-empty': query !== '' && count === 0 ? 'true' : 'false',
         title: scopeFallback
           ? '未找到聊天区容器 [data-chat-flow]：已退回全页搜索，结果可能包含侧栏或输入框内容。当前 DSH 版本可能已更改该结构。'
           : (paintable ? undefined : '当前运行时没有 CSS Custom Highlight API：计数与跳转可用，高亮不可用'),
       }, query === ''
         ? ''
-        : (crossOpen
-            ? (crossBusy ? '搜…' : `${crossItems.length} 话`)
-            : (jumpStatus || `${count === 0 ? 0 : index + 1}/${count}${scopeFallback ? ' · 全页' : ''}`))),
+        : `${count === 0 ? 0 : index + 1}/${count}${scopeFallback ? ' · 全页' : ''}`),
       React.createElement('button', {
         type: 'button',
         className: 'dsh-powertoys-btn',
         title: '上一处（Shift+Enter / ↑）',
-        disabled: crossOpen || count === 0,
+        disabled: count === 0,
         onClick: () => step(-1),
       }, '↑'),
       React.createElement('button', {
         type: 'button',
         className: 'dsh-powertoys-btn',
         title: '下一处（Enter / ↓）',
-        disabled: crossOpen || count === 0,
+        disabled: count === 0,
         onClick: () => step(1),
       }, '↓'),
       React.createElement('button', {
@@ -854,28 +740,11 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
         className: 'dsh-powertoys-scope',
         title: wholePage ? '只搜当前会话' : '搜整个页面',
         onClick: () => {
-          setCrossOpen(false)
           setWholePage(value => !value)
           setIndex(0)
           setNavigation(value => value + 1)
         },
       }, wholePage ? '整页' : '会话'),
-      React.createElement('button', {
-        type: 'button',
-        className: 'dsh-powertoys-outline-btn',
-        'data-powertoys-cross-toggle': 'true',
-        'data-active': crossOpen ? 'true' : 'false',
-        'aria-expanded': crossOpen ? 'true' : 'false',
-        title: '跨会话全文搜索（搜全部会话正文与标题，点击直达并高亮）',
-        onClick: () => {
-          setCrossOpen(value => {
-            const next = !value
-            if (next) setOutlineOpen(false)
-            return next
-          })
-          inputRef.current?.focus()
-        },
-      }, '跨会话'),
       outlineAllowed
         ? React.createElement('button', {
             type: 'button',
@@ -885,11 +754,7 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
             'aria-expanded': outlineOpen ? 'true' : 'false',
             title: '长会话大纲导航（跳提问 / 跳报错）',
             onClick: () => {
-              setOutlineOpen(value => {
-                const next = !value
-                if (next) setCrossOpen(false)
-                return next
-              })
+              setOutlineOpen(value => !value)
               setRevision(value => value + 1)
             },
           },
@@ -904,314 +769,6 @@ export function FindBar({ openSession, getSessionMeta, loadSessionHistory } = {}
         onClick: () => close(),
       }, '✕'),
     ),
-    crossOpen
-      ? React.createElement('div', {
-          className: 'dsh-powertoys-glass-popover dsh-powertoys-outline-drawer dsh-powertoys-cross-drawer',
-          role: 'region',
-          'aria-label': '跨会话全文搜索结果',
-          'data-powertoys-cross-drawer': 'true',
-        },
-          React.createElement('div', { className: 'dsh-powertoys-glass-head' },
-            React.createElement('span', { className: 'dsh-powertoys-glass-title' }, '跨会话全文搜索'),
-            React.createElement('span', { className: 'dsh-powertoys-glass-pill' },
-              crossBusy ? '检索中…' : `${visibleCrossItems.length}${crossHasMore ? '+' : ''} 条会话`),
-            React.createElement('button', {
-              type: 'button',
-              className: 'dsh-powertoys-outline-filter',
-              'data-active': crossIncludeArchived ? 'true' : 'false',
-              title: crossIncludeArchived ? '点击隐藏已归档会话' : '点击显示已归档会话',
-              onClick: () => setCrossIncludeArchived(v => !v),
-            }, '含已归档'),
-            React.createElement('button', {
-              type: 'button',
-              className: 'dsh-powertoys-glass-close',
-              'aria-label': '关闭跨会话搜索',
-              onClick: () => setCrossOpen(false),
-            }, '×'),
-          ),
-          crossError
-            ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' }, crossError)
-            : query.trim() === ''
-              ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' }, '输入关键词即可检索全部会话正文（含标题未包含与已归档会话）')
-              : crossBusy
-                ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' }, '正在检索历史会话…')
-                : visibleCrossItems.length === 0
-                  ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' }, `未找到包含「${query.trim()}」的会话`)
-                  : (() => {
-    const jumpToCrossHit = async (item, specificMatch = null) => {
-      const token = ++jumpTokenRef.current
-      const targetQuery = query.trim()
-      const targetSeq = Number.isFinite(specificMatch?.seq)
-        ? Number(specificMatch.seq)
-        : (Number.isFinite(item.matchSeq) ? Number(item.matchSeq) : null)
-      const anchorPhrase = typeof specificMatch?.anchorPhrase === 'string'
-        ? specificMatch.anchorPhrase.trim().toLowerCase()
-        : ''
-      const prevCol = findChatColumn()
-      const prevColText = prevCol ? (prevCol.textContent || '').slice(0, 120) : ''
-      if (typeof openSessionRef.current === 'function') {
-        await openSessionRef.current(item.sessionId, item.archived === true)
-      }
-      setCrossOpen(false)
-      setWholePage(false)
-      setIndex(0)
-      setJumpStatus('切换会话…')
-
-      const wait = ms => new Promise(r => setTimeout(r, ms))
-      const probeDomLoadOlderBtn = () => {
-        const col = findChatColumn() ?? document.body
-        const buttons = col.querySelectorAll('button')
-        for (const btn of buttons) {
-          const txt = (btn.textContent || '').trim()
-          if (txt.includes('加载更早') || /load\s+older/i.test(txt)) {
-            if (btn.disabled || txt.includes('正在加载') || /loading/i.test(txt)) {
-              return { status: 'busy', btn }
-            }
-            return { status: 'ready', btn }
-          }
-        }
-        return { status: 'none', btn: null }
-      }
-      const pickBestHitIndex = hits => {
-        if (!Array.isArray(hits) || hits.length === 0) return -1
-        if (anchorPhrase) {
-          for (let i = hits.length - 1; i >= 0; i -= 1) {
-            const container = hits[i]?.startContainer?.parentElement?.closest?.('[data-chat-anchor-key], [data-reader-turn], [data-reader-anchor], p, div, li')
-              ?? hits[i]?.startContainer?.parentElement
-            const txt = (container?.textContent || '').replace(/\s+/g, ' ').toLowerCase()
-            if (txt.includes(anchorPhrase)) return i
-          }
-          return -1
-        }
-        return hits.length - 1
-      }
-      const focusMatchedHit = async (hits, chosenIdx) => {
-        if (jumpTokenRef.current !== token) return
-        setJumpStatus('')
-        const targetIdx = chosenIdx >= 0 && chosenIdx < hits.length ? chosenIdx : Math.max(0, hits.length - 1)
-        const hitRange = hits[targetIdx]
-        const scroller = findScroller()
-        if (scroller) {
-          scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true }))
-        }
-        setIndex(targetIdx)
-        setRevision(v => v + 1)
-        await wait(70)
-        if (jumpTokenRef.current !== token) return
-        setNavigation(v => v + 1)
-        const anchorEl = hitRange?.startContainer?.parentElement?.closest?.('[data-chat-anchor-key], [data-reader-turn], [data-reader-anchor]')
-        if (anchorEl && anchorEl.classList) {
-          anchorEl.classList.remove('dsh-powertoys-outline-flash')
-          void anchorEl.offsetWidth
-          anchorEl.classList.add('dsh-powertoys-outline-flash')
-          setTimeout(() => anchorEl.classList.remove('dsh-powertoys-outline-flash'), 1800)
-        }
-      }
-
-      const locateExactMatch = async () => {
-        // 1. Wait until the target session FINISHES its initial cold load
-        //    (not merely mounting a "正在读取会话…" placeholder before the
-        //    "加载更早记录" button appears — fixes the "need 2 clicks" race!).
-        let sawReadySession = false
-        for (let i = 0; i < 28; i += 1) {
-          await wait(i < 4 ? 60 : 85)
-          if (jumpTokenRef.current !== token) return
-          const curCol = findChatColumn()
-          if (!curCol) continue
-          const fullSample = (curCol.textContent || '').slice(0, 220)
-          const stillLoadingPlaceholder = fullSample.includes('正在读取会话') || fullSample.trim().length < 8
-          const switched = curCol !== prevCol || fullSample.slice(0, 120) !== prevColText || i >= 3
-          if (!switched || stillLoadingPlaceholder) continue
-
-          const initialHits = collectRanges(curCol, targetQuery, 2000)
-          const matchedIdx = pickBestHitIndex(initialHits)
-          if (matchedIdx !== -1) {
-            await focusMatchedHit(initialHits, matchedIdx)
-            return
-          }
-          const btnProbe = probeDomLoadOlderBtn()
-          if (btnProbe.status === 'ready' || btnProbe.status === 'busy') {
-            sawReadySession = true
-            break
-          }
-          if (i >= 16) {
-            sawReadySession = true
-            break
-          }
-        }
-
-        const loader = loadSessionHistoryRef.current
-        let canUseApi = typeof loader === 'function'
-        let hasMore = true
-
-        // 2. Direct jump via `loadThrough(targetSeq)` if available
-        if (canUseApi && targetSeq !== null) {
-          setJumpStatus('跳载历史…')
-          try {
-            const res = await loader(item.sessionId, { mode: 'through', seq: targetSeq })
-            if (res && res.ok === false) canUseApi = false
-            else if (res && res.hasMore === false) hasMore = false
-          } catch { /* fallback to paging loop */ }
-          for (let k = 0; k < 12; k += 1) {
-            await wait(110)
-            if (jumpTokenRef.current !== token) return
-            const col = findChatColumn() ?? document.body
-            const hits = collectRanges(col, targetQuery, 2000)
-            const matchedIdx = pickBestHitIndex(hits)
-            if (matchedIdx !== -1) {
-              await focusMatchedHit(hits, matchedIdx)
-              return
-            }
-          }
-        }
-
-        // 3. Deterministic paging loop (API `loadOlder` or DOM "加载更早记录" button)
-        for (let page = 1; page <= 45 && hasMore; page += 1) {
-          if (jumpTokenRef.current !== token) return
-          setJumpStatus(`翻历史 ${page}…`)
-          let usedDom = false
-          if (canUseApi) {
-            try {
-              const res = await loader(item.sessionId, { mode: 'older' })
-              if (res?.ok) {
-                hasMore = res.hasMore !== false
-              } else {
-                canUseApi = false
-              }
-            } catch {
-              canUseApi = false
-            }
-          }
-          if (!canUseApi) {
-            // Wait if initial cold load or previous page load is still in flight
-            let probe = probeDomLoadOlderBtn()
-            const waitLimit = (page === 1 && !sawReadySession) ? 24 : 42
-            for (let w = 0; w < waitLimit && (probe.status === 'busy' || (page === 1 && probe.status === 'none' && w < 14)); w += 1) {
-              await wait(70)
-              if (jumpTokenRef.current !== token) return
-              const col = findChatColumn() ?? document.body
-              const quickHits = collectRanges(col, targetQuery, 2000)
-              const qIdx = pickBestHitIndex(quickHits)
-              if (qIdx !== -1) {
-                await focusMatchedHit(quickHits, qIdx)
-                return
-              }
-              probe = probeDomLoadOlderBtn()
-            }
-            if (probe.status !== 'ready') break
-            probe.btn.click()
-            usedDom = true
-          }
-          for (let k = 0; k < (usedDom ? 48 : 10); k += 1) {
-            await wait(65)
-            if (jumpTokenRef.current !== token) return
-            const col = findChatColumn() ?? document.body
-            const hits = collectRanges(col, targetQuery, 2000)
-            const matchedIdx = pickBestHitIndex(hits)
-            if (matchedIdx !== -1) {
-              await focusMatchedHit(hits, matchedIdx)
-              return
-            }
-            if (usedDom && k >= 2 && probeDomLoadOlderBtn().status !== 'busy') {
-              break
-            }
-          }
-        }
-
-        // If an exact anchorPhrase wasn't matched (e.g. text formatting split across nodes),
-        // still focus any available match in the loaded conversation.
-        if (jumpTokenRef.current !== token) return
-        const finalCol = findChatColumn() ?? document.body
-        const fallbackHits = collectRanges(finalCol, targetQuery, 2000)
-        if (fallbackHits.length > 0) {
-          await focusMatchedHit(fallbackHits, fallbackHits.length - 1)
-          return
-        }
-        setRevision(v => v + 1)
-        setNavigation(v => v + 1)
-        setJumpStatus('已载完毕')
-        setTimeout(() => {
-          if (jumpTokenRef.current === token) setJumpStatus('')
-        }, 2200)
-      }
-      void locateExactMatch()
-    }
-
-    return React.createElement('div', {
-      className: 'dsh-powertoys-cross-drawer-list-wrap',
-    },
-      React.createElement('div', { className: 'dsh-powertoys-outline-list' },
-        ...visibleCrossItems.map(item => {
-          const subMatches = Array.isArray(item.matches) ? item.matches : []
-          const totalHits = Number.isInteger(item.matchCount) && item.matchCount > 0 ? item.matchCount : subMatches.length
-          const hasMulti = subMatches.length > 1
-          const isExpanded = expandedCrossId === item.sessionId
-          return React.createElement('div', {
-            key: item.sessionId,
-            className: 'dsh-powertoys-cross-group',
-            'data-expanded': isExpanded ? 'true' : 'false',
-          },
-            React.createElement('div', { className: 'dsh-powertoys-cross-row-wrap' },
-              React.createElement('button', {
-                type: 'button',
-                className: 'dsh-powertoys-cross-row',
-                'data-powertoys-cross-item': item.sessionId,
-                onClick: () => { void jumpToCrossHit(item, subMatches[0] ?? null) },
-              },
-                React.createElement('div', { className: 'dsh-powertoys-cross-head' },
-                  React.createElement('b', { className: 'dsh-powertoys-cross-title' }, item.title || '未命名会话'),
-                  item.archived
-                    ? React.createElement('span', { className: 'dsh-powertoys-cross-badge is-archived' }, '已归档·点此恢复并跳转')
-                    : null,
-                  item.workspace
-                    ? React.createElement('span', { className: 'dsh-powertoys-cross-badge' }, item.workspace)
-                    : null,
-                ),
-                React.createElement('div', { className: 'dsh-powertoys-cross-snippet' },
-                  renderHighlightedSnippet(item.snippet, query),
-                ),
-              ),
-              hasMulti
-                ? React.createElement('button', {
-                    type: 'button',
-                    className: 'dsh-powertoys-cross-expand',
-                    'data-expanded': isExpanded ? 'true' : 'false',
-                    'data-powertoys-cross-expand': item.sessionId,
-                    title: isExpanded ? '收起该会话内全部命中位置' : `展开查看该会话内的 ${totalHits} 处命中上下文`,
-                    onClick: event => {
-                      event.stopPropagation()
-                      setExpandedCrossId(cur => (cur === item.sessionId ? '' : item.sessionId))
-                    },
-                  }, `${isExpanded ? '▾' : '▸'} ${totalHits} 处`)
-                : null,
-            ),
-            hasMulti && isExpanded
-              ? React.createElement('div', {
-                  className: 'dsh-powertoys-cross-sublist',
-                  'data-powertoys-cross-sublist': item.sessionId,
-                },
-                  ...subMatches.map((m, mIdx) => React.createElement('button', {
-                    key: `${item.sessionId}-m-${m.seq ?? mIdx}`,
-                    type: 'button',
-                    className: 'dsh-powertoys-cross-subrow',
-                    onClick: () => { void jumpToCrossHit(item, m) },
-                  },
-                    React.createElement('span', { className: 'dsh-powertoys-cross-submeta' },
-                      `${Number.isFinite(m.turn) ? `第 ${m.turn} 轮` : `#${mIdx + 1}`} · ${m.role === 'user' ? '提问' : '回复'}`,
-                    ),
-                    React.createElement('span', { className: 'dsh-powertoys-cross-subsnip' },
-                      renderHighlightedSnippet(m.snippet, query),
-                    ),
-                  )),
-                )
-              : null,
-          )
-        }),
-      ),
-    )
-                  })(),
-        )
-      : null,
     outlineAllowed && outlineOpen
       ? React.createElement('div', {
           className: 'dsh-powertoys-glass-popover dsh-powertoys-outline-drawer',

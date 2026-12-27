@@ -1595,7 +1595,6 @@ export function PowerToysSettings() {
     setDiagBusy(true)
     setDiagCopyMsg('')
     const probes = [
-      { id: 'search', label: '跨会话搜索 (/powertoys/search)', path: 'powertoys/search?q=' },
       { id: 'stats', label: '7 日效率汇总 (/powertoys/stats-summary)', path: 'powertoys/stats-summary?days=7' },
       { id: 'remote', label: '远程推送路由 (/powertoys/remote-notify)', path: 'powertoys/remote-notify' },
       { id: 'badge', label: '任务栏圆点 (/powertoys/badge)', path: 'powertoys/badge' },

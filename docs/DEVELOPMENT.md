@@ -101,7 +101,7 @@ lib/
     keep-awake.js              # /powertoys/keep-awake 长任务防休眠保活锁
     lifecycle.js               # /powertoys/lifecycle 重启/关闭（脚本宿主 + WMI 辅助进程）
     capabilities.js            # /powertoys/diagnostics 环境能力探测与只读诊断路由
-    search.js                  # /powertoys/search 跨会话异步并发全文搜索
+    zstd-sessions.js           # 多帧 .jsonl.zstd 解压与会话日志解析公共工具
     taskbar-badge.js           # /powertoys/badge 任务栏提醒圆点
     remote-notify.js           # /powertoys/remote-notify 手机远程推送（7 通道）
     stats-summary.js           # /powertoys/stats-summary 跨会话 7 日效率总览
@@ -131,7 +131,7 @@ src/client/
 | `test/client-build.mjs` | 校验全部源码/宿主文件语法、`lib/client.js` 与 `src/client/**` 逐字节一致，及纯 ESM 模块直接导入单测 |
 | `test/capabilities.mjs` | 脚本宿主探针（真实子进程）、路径解析、重启路由在脚本宿主不可用 / WMI 子进程被拦截时分别返回 409 `script-host-unavailable` / `wmi-spawn-blocked` 而非假成功、探针缺 `wmi` 字段时跳过检查、诊断路由只读 |
 | `test/probe-encoding.mjs` | ASCII / 中文 / 中文+空格+全角三类临时目录下探针都必须通过，且解释器缺失仍应失败 |
-| `test/v090-features.mjs` | 跨会话搜索（冷 `.zstd` 日志、多命中 `matches[]`、敏感信息脱敏）、配置导入导出与预设 |
+| `test/v090-features.mjs` | 导出增强、任务栏徽标、通知总线、原生侧栏搜索桥接、多帧 Zstd 工具、配置导入导出与预设 |
 | `test/v100-remote-notify.mjs` / `test/v100-stats-summary.mjs` | 远程推送 7 通道请求构造、加签与路由；7 日效率总览聚合与路由 |
 | `test/v100-t0-foundation.mjs` / `test/v100-t1-pack.mjs` | T0 异步 Zstd / Web Locks 选主 / ErrorBoundary；T1 HTML 2.0 / Frecency / CSV / 双格式拷贝 / 草稿箱 / Token 估算 |
 | `test/v100-dsh030-compat.mjs` / `test/v100-keep-awake.mjs` | DSH 0.3.0+ 与 0.2.x 双轨鉴权及全路由契约；长任务防休眠生命周期、设置页精准搜索匹配器 |
@@ -182,13 +182,12 @@ writeFileSync('out.jsonl', zlib.zstdDecompressSync(readFileSync(process.argv[1])
 - `toolMs` 含 `tool/call` → `approval/asked` 之间的毫秒级调度开销。
 - `step/end` 是原子事件：跨基线的步骤会把基线之前那段一起结算，分窗口对账时需单独扣（见 `test/fold-growth.mjs` 的 `straddlerMs`）。
 - 子代理工时不计入父会话，父侧只记 `subagent` 这一次调用的跨度。
-- 查找的「当前会话」范围只覆盖已加载到 DOM 的消息；跨会话搜索命中后由前端自动翻载历史再定位，超长会话最多翻 45 页。
-- DSH 历史按尾到头分页，没有「围绕某条消息载入」的接口，因此深层跳转要等占位「正在读取会话」消失。
+- 查找的「当前会话」范围只覆盖已加载到 DOM 的消息。
 
-## 七、跨会话搜索与一键定位（0.9.0+）
+## 七、单会话查找与原生侧栏搜索联动（v1.1.2+）
 
-- **宿主侧**：`lib/host/search.js` 按五步合并结果：① DSH 原生 `sessionQuery` 的正文索引；② 会话标题匹配；③ 内存中存活会话的逐条扫描（补 CJK 子串与最新轮次）；④ 磁盘 `.jsonl.zstd` / `.jsonl` 冷会话扫描（多帧解压，按 mtime 缓存，排除 `origin: subagent`）；⑤ 对缺少 `matchSeq` / `matches[]` 的命中用磁盘数据补全。每个会话最多返回 12 处命中 `matches: [{ seq, turn, role, snippet, anchorPhrase }]` 与 `matchCount`；片段输出前对敏感串脱敏为 `[已脱敏]`。日志文件名由 `pickSessionLogFile` 动态选取。
-- **前端侧**：点击命中后切换会话，等待占位消失、再用 `sessions` 服务的 `loadThrough(seq)` / `loadOlder()` 翻载历史，按 `anchorPhrase` 定位并高亮。`sessions` 通过可选子注入获取，不阻塞插件激活。
+- 自 `v1.1.2` 起，因 DSH `0.4.0` 已原生提供基于 SQLite trigram 索引的跨会话全文搜索，插件移除自建的 `lib/host/search.js` 与 `/powertoys/search` 路由，仅保留轻量公共工具 `lib/host/zstd-sessions.js` 供 7 日统计与真实会话回放复用。
+- 前端查找条保留单会话 / 整页 `StaticRange` 高亮查找、大纲导航（提问 / 报错 / 书签）与 `scope_onWorkspaceSearchSync` 原生侧栏搜索联动高亮，接力完成官方全文搜索点进会话后的页内定位。
 
 ## 八、陌生环境健壮性设计（0.9.0+）
 

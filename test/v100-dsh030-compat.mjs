@@ -6,7 +6,6 @@ import { registerExportMdRoute } from '../lib/host/export-md.js'
 import { registerKeepAwakeRoute } from '../lib/host/keep-awake.js'
 import { registerLifecycleRoute } from '../lib/host/lifecycle.js'
 import { registerRemoteNotifyRoute } from '../lib/host/remote-notify.js'
-import { registerSearchRoute } from '../lib/host/search.js'
 import { registerShutdownRoute } from '../lib/host/shutdown.js'
 import { registerStatsSummaryRoute } from '../lib/host/stats-summary.js'
 import { registerTaskbarBadgeRoute } from '../lib/host/taskbar-badge.js'
@@ -110,7 +109,6 @@ function makeDsh030Host({ admitResult = { peer: OWNER_PEER } } = {}) {
   registerKeepAwakeRoute(ctx, { env: { DSH_POWERTOYS_NO_KEEP_AWAKE: '1' } })
   registerLifecycleRoute(ctx, { probeWsh: async () => ({ ok: true, detail: 'ok' }), env: { DSH_POWERTOYS_NO_LIFECYCLE: '1' } })
   registerRemoteNotifyRoute(ctx)
-  registerSearchRoute(ctx, { sessionsDir: '' })
   registerShutdownRoute(ctx, { platform: 'win32', statSync: () => ({}) })
   registerStatsSummaryRoute(ctx, { sessionsDir: '' })
   registerTaskbarBadgeRoute(ctx, { env: { DSH_POWERTOYS_NO_BADGE: '1' } })
@@ -123,7 +121,6 @@ function makeDsh030Host({ admitResult = { peer: OWNER_PEER } } = {}) {
     '/powertoys/keep-awake',
     '/powertoys/lifecycle',
     '/powertoys/remote-notify',
-    '/powertoys/search',
     '/powertoys/shutdown',
     '/powertoys/stats-summary',
     '/powertoys/badge',
@@ -147,7 +144,6 @@ function makeDsh030Host({ admitResult = { peer: OWNER_PEER } } = {}) {
     '/powertoys/keep-awake',
     '/powertoys/lifecycle',
     '/powertoys/remote-notify',
-    '/powertoys/search?q=',
     '/powertoys/shutdown',
     '/powertoys/stats-summary?days=7',
     '/powertoys/badge',

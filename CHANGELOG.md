@@ -2,6 +2,24 @@
 
 本文件记录 `dsh-powertoys` 各版本的功能新增、修复与行为变更。
 
+## [v1.1.2] - 2026-12-27 · 移除冗余跨会话搜索，聚焦单会话查找高亮与大纲（面向 DSH 0.4.0）
+
+随着 DeepSeek Harness `0.4.0` 原生内置基于 SQLite trigram 索引的侧边栏会话全文搜索，`dsh-powertoys` 移除自建的跨会话搜索后端与抽屉以消除重复造轮子和冷盘 `.zstd` 扫描负担，聚焦官方尚未覆盖的「单会话内查找高亮 + 长会话大纲/书签 + 原生侧栏搜索联动高亮」。
+
+### 🛡️ 精简与架构减负
+
+- **移除自建跨会话搜索（`/powertoys/search` 与查找条「跨会话」抽屉）**：跨会话检索统一交由 DSH `0.4.0+` 原生侧边栏全文搜索承担；查找条仅保留轻快的「当前会话 / 整页」页内 `StaticRange` 高亮查找与「大纲（提问 / 报错 / ★ 书签）」抽屉。
+- **完整保留原生侧栏搜索联动高亮**：在 DSH 原生侧栏搜完点击进入会话时，依然可按设置项自动打开页内查找并高亮命中内容（手动关闭后继续遵循关闭抑制规则），补齐原生全文搜索进会话后的页内定位体验。
+
+<details>
+<summary>🔧 面向开发者：架构与接口变更</summary>
+
+- 移除 `lib/host/search.js`（938 行）及 `GET /powertoys/search` 宿主路由；将 7 日效率总览共用的多帧 `.zstd` 解压与会话日志挑选工具下沉至独立轻量模块 `lib/host/zstd-sessions.js`（`decompressAllZstdFrames` / `decompressAllZstdFramesAsync` / `pickSessionLogFile` / `resolveDiskSessionsDir`）。
+- 精简 `src/client/modules/find.js`、`src/client/index.js`、`src/client/styles.js` 与设置页健康自检探针（宿主鉴权路由收敛为 14 条，GET 路由 10 条）。
+- 同步更新 `test/v090-features.mjs`、`test/v100-t0-foundation.mjs`、`test/v100-dsh030-compat.mjs`、`test/v110-issue1-and-snippets.mjs` 与 `scripts/host-compat-audit.mjs`。
+
+</details>
+
 ## [v1.1.1] - 2026-12-27 · 精简快捷提示词弹层，排序管理统一收敛至设置页
 
 回应 GitHub Issue #1 后续反馈，移除快捷提示词弹层内常驻的排序按钮，恢复单行紧凑分组与满宽对齐卡片，并把分组与条目调序统一收敛至设置页按组管理。
