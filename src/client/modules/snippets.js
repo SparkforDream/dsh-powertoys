@@ -13,7 +13,6 @@
 import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
 import { SnippetIcon } from '../icons.js'
 import {
-  snippetGroupOrderStore,
   snippetsStore,
   sortSnippetGroups,
   useFeatureEnabled,
@@ -298,17 +297,6 @@ export async function insertSnippetTemplate(template, opts = {}) {
   return { ...res, resolvedText: text, cursorIndex, customVars }
 }
 
-function readSnippetDragPayload(event) {
-  try {
-    const raw = event?.dataTransfer?.getData?.('text/plain')
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : null
-  } catch {
-    return null
-  }
-}
-
 /**
  * Compact composer button mounted in `conversation.input.right` (Expanded Mode).
  * Automatically hides when Hub Mode packs all controls into the paper box.
@@ -335,8 +323,6 @@ export function SnippetsComposerButton() {
   const [draftContent, setDraftContent] = useState('')
   const [status, setStatus] = useState('')
   const [fillState, setFillState] = useState(null)
-  const [dragGroupName, setDragGroupName] = useState('')
-  const [dragSnippetId, setDragSnippetId] = useState('')
   const wrapRef = useRef(null)
 
   useEffect(() => {
@@ -369,11 +355,12 @@ export function SnippetsComposerButton() {
   }, [open, fillState])
 
   const groups = useMemo(() => sortSnippetGroups(snippets, groupOrder), [snippets, groupOrder])
+  const activeGroup = groups.includes(group) ? group : '全部'
 
   const groupScoped = useMemo(() => {
-    if (group === '全部') return snippets
-    return snippets.filter(item => (item.group || '常用') === group)
-  }, [snippets, group])
+    if (activeGroup === '全部') return snippets
+    return snippets.filter(item => (item.group || '常用') === activeGroup)
+  }, [snippets, activeGroup])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -384,50 +371,6 @@ export function SnippetsComposerButton() {
         || item.content.toLowerCase().includes(q)
     })
   }, [groupScoped, query])
-
-  const moveGroupTab = useCallback((groupName, delta) => {
-    snippetGroupOrderStore.move(groupName, delta, groups)
-  }, [groups])
-
-  const reorderGroupsByDrag = useCallback((source, target) => {
-    if (!source || !target || source === target || source === '全部' || target === '全部') return
-    const ordered = groups.filter(name => name !== '全部')
-    const from = ordered.indexOf(source)
-    const to = ordered.indexOf(target)
-    if (from === -1 || to === -1) return
-    const next = ordered.slice()
-    const [moved] = next.splice(from, 1)
-    next.splice(to, 0, moved)
-    snippetGroupOrderStore.setOrder(next)
-  }, [groups])
-
-  const moveSnippetItem = useCallback((item, delta) => {
-    snippetsStore.move(item.id, delta, group !== '全部' ? { group } : undefined)
-  }, [group])
-
-  const reorderSnippetsByDrag = useCallback((sourceId, targetId) => {
-    if (!sourceId || !targetId || sourceId === targetId) return
-    const scoped = group === '全部' ? snippets : snippets.filter(item => (item.group || '常用') === group)
-    const ids = scoped.map(item => item.id)
-    const from = ids.indexOf(sourceId)
-    const to = ids.indexOf(targetId)
-    if (from === -1 || to === -1) return
-    const [moved] = ids.splice(from, 1)
-    ids.splice(to, 0, moved)
-    if (group === '全部') {
-      snippetsStore.reorder(ids)
-      return
-    }
-    const result = snippets.map(item => item.id)
-    const positions = []
-    snippets.forEach((item, index) => {
-      if ((item.group || '常用') === group) positions.push(index)
-    })
-    positions.forEach((position, index) => {
-      if (ids[index] !== undefined) result[position] = ids[index]
-    })
-    snippetsStore.reorder(result)
-  }, [snippets, group])
 
   const submitInsert = useCallback(async (item, customValues) => {
     const res = await insertSnippetTemplate(item.content, customValues === undefined ? {} : { customValues })
@@ -520,78 +463,14 @@ export function SnippetsComposerButton() {
   const renderGroupTabs = () => React.createElement('div', {
     className: 'dsh-powertoys-outline-filters dsh-powertoys-snippet-groups',
     'data-snippet-groups': 'true',
-  }, ...groups.map((name, groupIdx) => {
-    const realIdx = groupIdx - 1
-    const canLeft = realIdx > 0
-    const canRight = realIdx >= 0 && realIdx < groups.length - 2
-    return React.createElement('div', {
-      key: name,
-      className: 'dsh-powertoys-snippet-group-tab',
-      'data-snippet-group-tab': name,
-      draggable: name !== '全部',
-      'data-dragging': dragGroupName === name ? 'true' : 'false',
-      onDragStart: event => {
-        if (name === '全部') return
-        setDragGroupName(name)
-        try {
-          event?.dataTransfer?.setData?.('text/plain', JSON.stringify({ type: 'group', name }))
-          if (event?.dataTransfer) event.dataTransfer.effectAllowed = 'move'
-        } catch { /* ignore */ }
-      },
-      onDragEnd: () => setDragGroupName(''),
-      onDragOver: event => {
-        if (name === '全部') return
-        event?.preventDefault?.()
-      },
-      onDrop: event => {
-        if (name === '全部') return
-        event?.preventDefault?.()
-        const payload = readSnippetDragPayload(event)
-        const source = payload?.type === 'group' && typeof payload.name === 'string'
-          ? payload.name
-          : dragGroupName
-        reorderGroupsByDrag(source, name)
-        setDragGroupName('')
-      },
-    },
-      React.createElement('button', {
-        type: 'button',
-        className: 'dsh-powertoys-outline-filter',
-        'data-active': group === name ? 'true' : 'false',
-        onClick: () => setGroup(name),
-      }, name),
-      name !== '全部'
-        ? React.createElement('button', {
-            type: 'button',
-            className: 'dsh-powertoys-mini-move',
-            'data-snippet-group-move': 'left',
-            'data-group': name,
-            'aria-label': `左移分组 ${name}`,
-            title: '左移分组',
-            disabled: !canLeft,
-            onClick: event => {
-              event?.stopPropagation?.()
-              moveGroupTab(name, -1)
-            },
-          }, '‹')
-        : null,
-      name !== '全部'
-        ? React.createElement('button', {
-            type: 'button',
-            className: 'dsh-powertoys-mini-move',
-            'data-snippet-group-move': 'right',
-            'data-group': name,
-            'aria-label': `右移分组 ${name}`,
-            title: '右移分组',
-            disabled: !canRight,
-            onClick: event => {
-              event?.stopPropagation?.()
-              moveGroupTab(name, 1)
-            },
-          }, '›')
-        : null,
-    )
-  }))
+  }, ...groups.map(name => React.createElement('button', {
+    key: name,
+    type: 'button',
+    className: 'dsh-powertoys-outline-filter',
+    'data-snippet-group-tab': name,
+    'data-active': activeGroup === name ? 'true' : 'false',
+    onClick: () => setGroup(name),
+  }, name)))
 
   const renderFillView = () => React.createElement('div', {
     className: 'dsh-powertoys-snippet-fill',
@@ -713,78 +592,19 @@ export function SnippetsComposerButton() {
             filtered.length === 0
               ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' }, '没有匹配的提示词片段')
               : React.createElement('div', { className: 'dsh-powertoys-snippet-list' },
-                  ...filtered.map(item => {
-                    const scopedIdx = groupScoped.findIndex(s => s.id === item.id)
-                    const canUp = scopedIdx > 0
-                    const canDown = scopedIdx >= 0 && scopedIdx < groupScoped.length - 1
-                    return React.createElement('div', {
-                      key: item.id,
-                      className: 'dsh-powertoys-snippet-row',
-                      'data-snippet-id': item.id,
-                      draggable: true,
-                      'data-dragging': dragSnippetId === item.id ? 'true' : 'false',
-                      onDragStart: event => {
-                        setDragSnippetId(item.id)
-                        try {
-                          event?.dataTransfer?.setData?.('text/plain', JSON.stringify({ type: 'snippet', id: item.id }))
-                          if (event?.dataTransfer) event.dataTransfer.effectAllowed = 'move'
-                        } catch { /* ignore */ }
-                      },
-                      onDragEnd: () => setDragSnippetId(''),
-                      onDragOver: event => {
-                        event?.preventDefault?.()
-                      },
-                      onDrop: event => {
-                        event?.preventDefault?.()
-                        const payload = readSnippetDragPayload(event)
-                        const sourceId = payload?.type === 'snippet' && typeof payload.id === 'string'
-                          ? payload.id
-                          : dragSnippetId
-                        reorderSnippetsByDrag(sourceId, item.id)
-                        setDragSnippetId('')
-                      },
-                    },
-                      React.createElement('button', {
-                        type: 'button',
-                        className: 'dsh-powertoys-snippet-pick',
-                        onClick: () => { onPickSnippet(item) },
-                      },
-                        React.createElement('div', { className: 'dsh-powertoys-snippet-head' },
-                          React.createElement('b', null, item.title),
-                          React.createElement('span', { className: 'dsh-powertoys-snippet-group' }, item.group),
-                        ),
-                        React.createElement('small', null, item.content.replace(CURSOR_TOKEN, '').slice(0, 72)),
-                      ),
-                      React.createElement('div', { className: 'dsh-powertoys-snippet-sort', 'data-snippet-sort': item.id },
-                        React.createElement('button', {
-                          type: 'button',
-                          className: 'dsh-powertoys-mini-move',
-                          'data-snippet-move': 'up',
-                          'data-id': item.id,
-                          'aria-label': `上移 ${item.title}`,
-                          title: '上移',
-                          disabled: !canUp,
-                          onClick: event => {
-                            event?.stopPropagation?.()
-                            moveSnippetItem(item, -1)
-                          },
-                        }, '↑'),
-                        React.createElement('button', {
-                          type: 'button',
-                          className: 'dsh-powertoys-mini-move',
-                          'data-snippet-move': 'down',
-                          'data-id': item.id,
-                          'aria-label': `下移 ${item.title}`,
-                          title: '下移',
-                          disabled: !canDown,
-                          onClick: event => {
-                            event?.stopPropagation?.()
-                            moveSnippetItem(item, 1)
-                          },
-                        }, '↓'),
-                      ),
-                    )
-                  }),
+                  ...filtered.map(item => React.createElement('button', {
+                    key: item.id,
+                    type: 'button',
+                    className: 'dsh-powertoys-snippet-pick',
+                    'data-snippet-id': item.id,
+                    onClick: () => { onPickSnippet(item) },
+                  },
+                    React.createElement('div', { className: 'dsh-powertoys-snippet-head' },
+                      React.createElement('b', null, item.title),
+                      React.createElement('span', { className: 'dsh-powertoys-snippet-group' }, item.group),
+                    ),
+                    React.createElement('small', null, item.content.replace(CURSOR_TOKEN, '').slice(0, 72)),
+                  )),
                 ),
           ),
     status

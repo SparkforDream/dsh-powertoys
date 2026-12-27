@@ -77,6 +77,7 @@ export function PowerToysSettings() {
   const [newSnipTitle, setNewSnipTitle] = useState('')
   const [newSnipGroup, setNewSnipGroup] = useState('常用')
   const [newSnipContent, setNewSnipContent] = useState('')
+  const [adminSnipGroup, setAdminSnipGroup] = useState('全部')
   const [updateInfo, setUpdateInfo] = useState(null)
   const [updateBusy, setUpdateBusy] = useState('')
   const [updateMsg, setUpdateMsg] = useState({ tone: '', text: '' })
@@ -989,6 +990,10 @@ export function PowerToysSettings() {
   const renderSnippetsSubSettings = () => {
     const disabled = features.snippets === false
     const orderedGroups = sortSnippetGroups(snippets, snippetGroupOrder)
+    const activeAdminGroup = orderedGroups.includes(adminSnipGroup) ? adminSnipGroup : '全部'
+    const visibleAdminSnippets = activeAdminGroup === '全部'
+      ? snippets
+      : snippets.filter(item => (item.group || '常用') === activeAdminGroup)
     const reorderGroupsFromDrag = (sourceName, targetName) => {
       if (!sourceName || !targetName || sourceName === targetName || sourceName === '全部' || targetName === '全部') return
       const realGroups = orderedGroups.filter(name => name !== '全部')
@@ -1002,13 +1007,26 @@ export function PowerToysSettings() {
     }
     const reorderSnippetsFromDrag = (sourceId, targetId) => {
       if (!sourceId || !targetId || sourceId === targetId) return
-      const ids = snippets.map(item => item.id)
+      const scoped = activeAdminGroup === '全部' ? snippets : visibleAdminSnippets
+      const ids = scoped.map(item => item.id)
       const from = ids.indexOf(sourceId)
       const to = ids.indexOf(targetId)
       if (from === -1 || to === -1) return
       const [moved] = ids.splice(from, 1)
       ids.splice(to, 0, moved)
-      snippetsStore.reorder(ids)
+      if (activeAdminGroup === '全部') {
+        snippetsStore.reorder(ids)
+        return
+      }
+      const result = snippets.map(item => item.id)
+      const positions = []
+      snippets.forEach((item, idx) => {
+        if ((item.group || '常用') === activeAdminGroup) positions.push(idx)
+      })
+      positions.forEach((pos, idx) => {
+        if (ids[idx] !== undefined) result[pos] = ids[idx]
+      })
+      snippetsStore.reorder(result)
     }
     return React.createElement('div', {
       className: 'dsh-powertoys-subsettings',
@@ -1054,10 +1072,12 @@ export function PowerToysSettings() {
         disabled,
         onChange: event => setNewSnipContent(event.target.value),
       }),
+      React.createElement('div', { className: 'dsh-powertoys-snippet-admin-hint' }, '点击分组按组筛选，拖动或使用箭头调整分组与提示词顺序（快捷弹层仅做精简展示）。'),
       React.createElement('div', {
         className: 'dsh-powertoys-outline-filters dsh-powertoys-snippet-groups',
         'data-snippet-admin-groups': 'true',
-      }, ...orderedGroups.map((name, groupIdx) => {        const realIdx = groupIdx - 1
+      }, ...orderedGroups.map((name, groupIdx) => {
+        const realIdx = groupIdx - 1
         const canLeft = realIdx > 0
         const canRight = realIdx >= 0 && realIdx < orderedGroups.length - 2
         return React.createElement('div', {
@@ -1088,9 +1108,13 @@ export function PowerToysSettings() {
             } catch { /* ignore */ }
           },
         },
-          React.createElement('span', {
+          React.createElement('button', {
+            type: 'button',
             className: 'dsh-powertoys-outline-filter dsh-powertoys-snippet-admin-group-chip',
             'data-snippet-admin-group': name,
+            'data-active': activeAdminGroup === name ? 'true' : 'false',
+            disabled,
+            onClick: () => setAdminSnipGroup(name),
           }, name),
           name !== '全部'
             ? React.createElement('button', {
@@ -1117,7 +1141,7 @@ export function PowerToysSettings() {
         )
       })),
       React.createElement('div', { className: 'dsh-powertoys-snippet-admin-list' },
-        ...snippets.map((item, index) => React.createElement('div', {
+        ...visibleAdminSnippets.map((item, index) => React.createElement('div', {
           key: item.id,
           className: 'dsh-powertoys-snippet-admin-row',
           'data-snippet-admin-row': item.id,
@@ -1152,7 +1176,7 @@ export function PowerToysSettings() {
               'data-id': item.id,
               title: '上移',
               disabled: disabled || index === 0,
-              onClick: () => snippetsStore.move(item.id, -1),
+              onClick: () => snippetsStore.move(item.id, -1, activeAdminGroup !== '全部' ? { group: activeAdminGroup } : undefined),
             }, '↑'),
             React.createElement('button', {
               type: 'button',
@@ -1160,8 +1184,8 @@ export function PowerToysSettings() {
               'data-snippet-admin-move': 'down',
               'data-id': item.id,
               title: '下移',
-              disabled: disabled || index === snippets.length - 1,
-              onClick: () => snippetsStore.move(item.id, 1),
+              disabled: disabled || index === visibleAdminSnippets.length - 1,
+              onClick: () => snippetsStore.move(item.id, 1, activeAdminGroup !== '全部' ? { group: activeAdminGroup } : undefined),
             }, '↓'),
             React.createElement('button', {
               type: 'button',

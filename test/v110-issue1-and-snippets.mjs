@@ -883,33 +883,61 @@ function loadBundleRuntime(initialStorage = {}) {
   const divider = findNodes(wrap, n => n.props?.className === 'dsh-powertoys-composer-divider')
   assert.equal(divider.length, 1, 'a subtle divider separates the pill from the left icon buttons')
 
-  // Trigger button opens popover and shows sortable rows / group tabs
+  // Trigger button opens popover and renders clean, clutter-free tabs & cards
+  // (reordering controls live exclusively in Settings so usage stays compact).
   findNodes(wrap, n => n.props?.['data-powertoys-snippets-trigger'] === 'true')[0].props.onClick()
   await host.flush()
   const tabs = findNodes(snippetsView.tree, n => n.props?.['data-snippet-group-tab'] !== undefined)
   assert.ok(tabs.length >= 2, 'popover renders group tabs')
   assert.equal(tabs[0].props['data-snippet-group-tab'], '全部', '全部 stays first')
   const rows = findNodes(snippetsView.tree, n => n.props?.['data-snippet-id'] !== undefined)
-  assert.ok(rows.length >= 2, 'popover lists snippet rows')
-  const upBtns = findNodes(snippetsView.tree, n => n.props?.['data-snippet-move'] === 'up')
-  const downBtns = findNodes(snippetsView.tree, n => n.props?.['data-snippet-move'] === 'down')
-  assert.equal(upBtns[0].props.disabled, true, 'first row up button disabled')
-  assert.equal(downBtns[downBtns.length - 1].props.disabled, true, 'last row down button disabled')
-  // Clicking down on first row reorders and persists
-  const firstIdBefore = rows[0].props['data-snippet-id']
-  downBtns[0].props.onClick({ stopPropagation() {} })
+  assert.ok(rows.length >= 2, 'popover lists snippet cards')
+  assert.equal(findNodes(snippetsView.tree, n => n.props?.['data-snippet-move'] !== undefined).length, 0, 'popover omits inline item move arrows')
+  assert.equal(findNodes(snippetsView.tree, n => n.props?.['data-snippet-group-move'] !== undefined).length, 0, 'popover omits inline group move arrows')
+  assert.equal(findNodes(snippetsView.tree, n => n.props?.draggable === true).length, 0, 'popover items/tabs are not draggable')
+
+  // Settings owns snippet & group reordering (including per-group filtering)
+  const settingsView = host.mount(host.byId['powertoys'].component, {})
+  await host.flush()
+  const adminUpBtns = findNodes(settingsView.tree, n => n.props?.['data-snippet-admin-move'] === 'up')
+  const adminDownBtns = findNodes(settingsView.tree, n => n.props?.['data-snippet-admin-move'] === 'down')
+  assert.ok(adminUpBtns.length >= 2 && adminDownBtns.length >= 2, 'settings renders snippet reorder arrows')
+  assert.equal(adminUpBtns[0].props.disabled, true, 'first row up button disabled in settings')
+  assert.equal(adminDownBtns[adminDownBtns.length - 1].props.disabled, true, 'last row down button disabled in settings')
+  const firstIdBefore = adminDownBtns[0].props['data-id']
+  adminDownBtns[0].props.onClick()
   await host.flush()
   const storedSnippets = JSON.parse(host.storage.get('dsh-powertoys:snippets'))
-  assert.notEqual(storedSnippets[0].id, firstIdBefore, 'moving first snippet down persists to storage')
+  assert.notEqual(storedSnippets[0].id, firstIdBefore, 'moving first snippet down in settings persists to storage')
   assert.equal(storedSnippets[1].id, firstIdBefore)
-  // Group move right persists order
-  const rightGroupBtn = findNodes(snippetsView.tree, n => n.props?.['data-snippet-group-move'] === 'right')
-  assert.ok(rightGroupBtn.length >= 1)
-  const groupName = rightGroupBtn[0].props['data-group']
-  rightGroupBtn[0].props.onClick({ stopPropagation() {} })
+
+  // Settings group filter chip scopes list and group-scoped reorder
+  const devChip = findNodes(settingsView.tree, n => n.props?.['data-snippet-admin-group'] === '研发')[0]
+  assert.ok(devChip, 'settings exposes clickable group filter chips')
+  devChip.props.onClick()
+  await host.flush()
+  const devRows = findNodes(settingsView.tree, n => n.props?.['data-snippet-admin-row'] !== undefined)
+  assert.ok(devRows.length >= 2, 'filtering by 研发 keeps only 研发 snippets')
+  const devDownBtns = findNodes(settingsView.tree, n => n.props?.['data-snippet-admin-move'] === 'down')
+  const devFirstBefore = devDownBtns[0].props['data-id']
+  devDownBtns[0].props.onClick()
+  await host.flush()
+  const storedAfterGroupMove = JSON.parse(host.storage.get('dsh-powertoys:snippets'))
+  const devIdsAfter = storedAfterGroupMove.filter(s => s.group === '研发').map(s => s.id)
+  assert.equal(devIdsAfter[1], devFirstBefore, 'group-scoped move in settings swaps same-group siblings')
+
+  // Group move right in settings persists order and updates popover tab order
+  const rightGroupBtns = findNodes(settingsView.tree, n => n.props?.['data-snippet-admin-group-move'] === 'right')
+  assert.ok(rightGroupBtns.length >= 1)
+  const movedGroupName = rightGroupBtns[0].props['data-group']
+  rightGroupBtns[0].props.onClick()
   await host.flush()
   const storedOrder = JSON.parse(host.storage.get('dsh-powertoys:snippet-group-order'))
-  assert.ok(Array.isArray(storedOrder) && storedOrder.includes(groupName))
+  assert.ok(Array.isArray(storedOrder) && storedOrder.includes(movedGroupName))
+  const tabsAfter = findNodes(snippetsView.tree, n => n.props?.['data-snippet-group-tab'] !== undefined)
+  assert.equal(tabsAfter[0].props['data-snippet-group-tab'], '全部', '全部 stays first after group reorder')
+  assert.equal(tabsAfter[2].props['data-snippet-group-tab'], movedGroupName, 'popover reflects group order saved in settings')
+  settingsView.unmount()
   snippetsView.unmount()
 
   // 5b. 0 chars & no restoredNotice => no token pill rendered at all

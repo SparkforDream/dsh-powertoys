@@ -1334,15 +1334,16 @@ export const CSS = `
 .dsh-powertoys-snippet-groups {
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 .dsh-powertoys-snippet-group-tab {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   border-radius: 999px;
-  padding: 0 2px 0 0;
-  border: 1px solid transparent;
+  padding: 2px;
+  background: rgba(128, 128, 128, .06);
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.2));
   transition: background .12s, border-color .12s;
 }
 .dsh-powertoys-snippet-group-tab[data-dragging="true"] {
@@ -1408,6 +1409,10 @@ export const CSS = `
 }
 .dsh-powertoys-snippet-pick {
   width: 100%;
+  box-sizing: border-box;
+  flex: 1 0 auto;
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
   padding: 7px 9px;
   border-radius: 9px;
@@ -1429,9 +1434,17 @@ export const CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   font-size: 12px;
 }
+.dsh-powertoys-snippet-head b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dsh-powertoys-snippet-group {
+  flex: 0 0 auto;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -1439,17 +1452,27 @@ export const CSS = `
   color: var(--dsw-alias-label-secondary, inherit);
 }
 .dsh-powertoys-snippet-pick small {
+  display: block;
+  min-width: 0;
   font-size: 11px;
   color: var(--dsw-alias-label-secondary, rgba(160,164,174,.78));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dsh-powertoys-snippet-admin-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary, rgba(160,164,174,.82));
+}
 .dsh-powertoys-snippet-admin-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 4px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 .dsh-powertoys-snippet-admin-row {
   display: flex;
@@ -1461,12 +1484,18 @@ export const CSS = `
   background: rgba(128, 128, 128, .07);
 }
 .dsh-powertoys-snippet-admin-meta {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.dsh-powertoys-snippet-admin-meta b { font-size: 12px; }
+.dsh-powertoys-snippet-admin-meta b {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dsh-powertoys-snippet-admin-meta small {
   font-size: 11px;
   color: var(--dsw-alias-label-secondary, rgba(160,164,174,.75));
@@ -1481,7 +1510,8 @@ export const CSS = `
   flex: 0 0 auto;
 }
 .dsh-powertoys-snippet-admin-group-chip {
-  pointer-events: none;
+  border-color: transparent;
+  background: transparent;
 }
 
 /* ---------------- v0.8.0: Unified Hub Button & Liquid Glass Palette ---------------- */
