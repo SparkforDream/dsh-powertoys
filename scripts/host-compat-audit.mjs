@@ -122,22 +122,54 @@ function openAsar(asarPath) {
   return { header, readText, listFiles, close }
 }
 
-function locateDshAsar(explicitDir) {
+function openUnpackedApp(appDir) {
+  function readText(relPath) {
+    const full = join(appDir, relPath)
+    if (!existsSync(full)) return null
+    try { return readFileSync(full, 'utf8') } catch { return null }
+  }
+  function listFiles(prefix = '') {
+    const base = prefix ? join(appDir, prefix) : appDir
+    if (!existsSync(base)) return []
+    const out = []
+    const stack = [[base, prefix.replace(/^\/+|\/+$/g, '')]]
+    while (stack.length) {
+      const [dir, rel] = stack.pop()
+      let entries = []
+      try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+      for (const ent of entries) {
+        const nextRel = rel ? `${rel}/${ent.name}` : ent.name
+        const nextFull = join(dir, ent.name)
+        if (ent.isDirectory()) stack.push([nextFull, nextRel])
+        else out.push(nextRel)
+      }
+    }
+    return out
+  }
+  return { readText, listFiles, close() {} }
+}
+
+function locateDshApp(explicitDir) {
   const candidates = []
   if (explicitDir) {
     candidates.push(
       explicitDir.endsWith('.asar') ? explicitDir : join(explicitDir, 'resources', 'app.asar'),
+      join(explicitDir, 'resources', 'app'),
       join(explicitDir, 'app.asar'),
+      join(explicitDir, 'app'),
     )
   }
   const localApp = process.env.LOCALAPPDATA || ''
   const progFiles = process.env.ProgramFiles || ''
   candidates.push(
-    'D:\\deepseek harness\\resources\\app.asar',
     join(localApp, 'Programs', 'deepseek-harness', 'resources', 'app.asar'),
+    join(localApp, 'Programs', 'deepseek-harness', 'resources', 'app'),
     join(localApp, 'Programs', 'DeepSeek Harness', 'resources', 'app.asar'),
+    join(localApp, 'Programs', 'DeepSeek Harness', 'resources', 'app'),
     join(progFiles, 'DeepSeek Harness', 'resources', 'app.asar'),
+    join(progFiles, 'DeepSeek Harness', 'resources', 'app'),
     '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar',
+    '/Applications/DeepSeek Harness.app/Contents/Resources/app',
   )
   for (const c of candidates) {
     if (c && existsSync(c)) return c
@@ -187,21 +219,21 @@ function createAuditor() {
 
 async function runLayer1AsarAudit(auditor, opts) {
   const L = 'L1:HostContracts'
-  const asarPath = locateDshAsar(opts.dshDir)
-  if (!asarPath) {
+  const appPath = locateDshApp(opts.dshDir)
+  if (!appPath) {
     auditor.record(
       L,
       'asar-locate',
       'WARN',
-      '定位本机 DSH app.asar',
-      '未在默认目录找到 DSH Desktop 的 resources/app.asar，已跳过源码契约比对',
+      '定位本机 DSH 安装目录',
+      '未在默认目录找到 DSH Desktop 的 resources/app(.asar)，已跳过源码契约比对',
       '请通过 --dsh-dir="你的DSH安装目录" 或环境变量 DSH_DESKTOP_DIR 指定路径',
     )
     return
   }
 
-  auditor.meta.asarPath = asarPath
-  const asar = openAsar(asarPath)
+  auditor.meta.asarPath = appPath
+  const asar = appPath.endsWith('.asar') ? openAsar(appPath) : openUnpackedApp(appPath)
   try {
     const hostPkgRaw = asar.readText('package.json')
     const hostPkg = hostPkgRaw ? JSON.parse(hostPkgRaw) : {}
@@ -309,7 +341,7 @@ async function runLayer1AsarAudit(auditor, opts) {
         ['SessionStatus.running', /readonly running:/, 'dsh-client-ui-session-status/'],
         ['SessionStatus.pendingInteraction', /readonly pendingInteraction:/, 'dsh-client-ui-session-status/'],
         ['SessionStatus.completionUnread', /readonly completionUnread:/, 'dsh-client-ui-session-status/'],
-        ['useChat -> legacy.nodes', /s\.legacy\.nodes|ChatSnapshot\['legacy'\]\['nodes'\]/, 'dsh-client-ui-chat/'],
+        ['useChat -> nodes', /s\.legacy\.nodes|ChatSnapshot\['legacy'\]\['nodes'\]|ChatSnapshot\['nodes'\]|readonly nodes:\s*ChatNodeStore/, 'dsh-client-ui-chat/'],
         ['useProjection', /\buseProjection\b/, 'dsh-client-ui-'],
         ['sessions.list.byId', /\bbyId:\s*Record</, 'dsh-api-session-controller/'],
         ['session.loadThrough', /\bloadThrough\s*\(/, 'dsh-api-session-controller/'],
@@ -620,7 +652,7 @@ async function runLayer2HttpSmoke(auditor) {
               throw new Error(`GET ${pathAndQuery} 响应体结构异常: ${JSON.stringify(json).slice(0, 160)}`)
             }
           }
-          return '10/10 GET 路由返回 HTTP 200 且响应结构与 HTML 2.0 离线约束通过'
+          return '10/10 GET 路由返回 HTTP 200，HTML 导出无外链依赖'
         })
 
         // Watchdog SSE real stream + POST config/dismiss check (only needed once on 0.3.0)
@@ -845,8 +877,8 @@ async function runLayer4StaticAndProfile(auditor) {
     return '全部 11 个宿主路由模块均走统一 auth.js，零反模式残留'
   })
 
-  // 4.3 Theme contrast & offline hygiene redlines
-  await auditor.check(L, 'theme-offline-hygiene', '主题对比度红线与离线纯净度扫描', () => {
+  // 4.3 Theme contrast & offline hygiene check
+  await auditor.check(L, 'theme-offline-hygiene', '主题对比度与离线资源检查', () => {
     const styles = readFileSync(join(ROOT, 'src', 'client', 'styles.js'), 'utf8')
     const settings = readFileSync(join(ROOT, 'src', 'client', 'settings.js'), 'utf8')
     const issues = []

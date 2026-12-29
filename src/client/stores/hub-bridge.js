@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Lightweight in-memory bridges for v0.8.0:
- *   1. `hubBridgeStore` — publishes active Session header context (`sessionId`,
- *      `cwd`, `sessionTitle`, `stats`, `nodes`) for the unified Command Hub.
- *   2. `layoutFlightStore` — coordinates zero-flash full-screen FLIP paper-box
- *      Pack / Burst animations across the actual DSH window. Target slots are
- *      pre-concealed synchronously (`visibility: hidden`, preserving exact
- *      layout boxes) BEFORE `hubMode` flips, and revealed one-by-one at the
- *      exact frame each flying icon touches down.
+ * In-memory bridges for `hubBridgeStore` and `layoutFlightStore`.
  */
 import { useEffect, useState } from '../react.js'
 import { HUB_OPEN_EVENT } from '../constants.js'

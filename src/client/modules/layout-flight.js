@@ -1,28 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Full-screen real-coordinate FLIP Paper-Box Flight Overlay (`shell.overlay`).
- *
- * When switching between Expanded Mode and Hub Mode (from Settings OR Command
- * Hub), this overlay renders directly over the real DSH window (`position:
- * fixed; inset: 0; pointer-events: none; z-index: 10060`):
- *
- *   - Burst (`hubMode: true -> false`): kraft paper box shakes & pops open on
- *     the real screen; every enabled button's actual SVG icon (magnifying
- *     glass, folder, duration badge, download, reload, bell, snippets) launches
- *     out along a glowing quadratic Bezier trajectory directly to the measured
- *     `getBoundingClientRect()` of its real header / composer slot and hands
- *     off seamlessly (`visibility: hidden -> visible`) on touchdown.
- *   - Pack (`hubMode: false -> true`): every enabled button lifts off from its
- *     real screen coordinate, arcs into the open kraft box, twin flaps snap
- *     shut with a bounce, and the box glides directly into the real bottom-
- *     right composer Hub button slot.
- *
- * Dual-path Settings compatibility:
- *   - If Settings is a modal/drawer and the chat buttons are already in DOM,
- *     flight ignites immediately.
- *   - If Settings replaces the full screen and unmounts the chat view, the
- *     request waits cleanly (up to 15s) and ignites automatically on the very
- *     first frame the user returns to the chat view.
+ * Full-screen FLIP pack/burst flight overlay when toggling Hub Mode.
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import {

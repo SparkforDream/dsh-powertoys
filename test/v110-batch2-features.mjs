@@ -691,7 +691,7 @@ function makeNode({ tag = 'DIV', role = '', value = '', parent = null, children 
   assert.equal(mediumTurns.severity, 'medium')
   assert.equal(mediumTurns.reasons.length, 1)
   assert.ok(mediumTurns.reasons[0].includes('25'))
-  assert.ok(mediumTurns.suggestion.includes('Obsidian'))
+  assert.ok(mediumTurns.suggestion.includes('新开会话'))
 
   const highTurns = evaluateContextHealth({ turnCount: 45 })
   assert.equal(highTurns.severity, 'high')
@@ -754,7 +754,7 @@ function makeNode({ tag = 'DIV', role = '', value = '', parent = null, children 
   assert.equal(snap.alerts[0].kind, 'context-rot')
   assert.equal(snap.alerts[0].category, 'context_rot')
   assert.equal(snap.alerts[0].severity, 'warning')
-  assert.ok(snap.alerts[0].summary.includes('Obsidian'), 'summary suggests exporting an Obsidian handoff')
+  assert.ok(snap.alerts[0].summary.includes('新开会话'), 'summary suggests starting a new session')
   const firstId = snap.alerts[0].id
 
   // More turns at the same severity do NOT spam a second alert.

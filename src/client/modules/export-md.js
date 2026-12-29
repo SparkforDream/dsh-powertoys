@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑦: One-click Clean Markdown Exporter (`exportMd`).
+ * Session exporter (`exportMd`).
  *
  * Mounts a compact download button in the session header utility row. Clicking
  * opens a Liquid Glass popover with persisted checkboxes (thinking, folded
@@ -201,7 +201,7 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
     ? useSessions(s => s?.byId?.[sessionId]?.title ?? '')
     : ''
   const nodes = typeof useChat === 'function'
-    ? useChat(s => s?.legacy?.nodes)
+    ? useChat(s => s?.legacy?.nodes ?? s?.nodes)
     : undefined
   const stats = typeof useProjection === 'function'
     ? useProjection('powertoysStats')
@@ -419,10 +419,10 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
       className: 'dsh-powertoys-icon',
       'data-powertoys-export-trigger': 'true',
       'data-open': open ? 'true' : 'false',
-      'aria-label': '导出当前会话为 Markdown',
+      'aria-label': '导出会话记录',
       'aria-haspopup': 'dialog',
       'aria-expanded': open ? 'true' : 'false',
-      title: '导出纯净 Markdown（.md）',
+      title: '导出会话记录',
       onClick: () => {
         setOpen(prev => {
           const next = !prev
@@ -435,7 +435,7 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
       ? React.createElement('div', {
           className: 'dsh-powertoys-glass-popover dsh-powertoys-glass-menu dsh-powertoys-export-menu',
           role: 'dialog',
-          'aria-label': '导出纯净 Markdown',
+          'aria-label': '导出会话记录',
           'data-powertoys-export-menu': 'true',
         },
           React.createElement('div', { className: 'dsh-powertoys-glass-head' },
@@ -609,7 +609,7 @@ export function ExportMdButton({ sessionId, useSessions, useChat, useProjection 
                       setBusy('')
                     }
                   },
-                }, busy === 'rich' ? '复制富文本中…' : '复制富文本（飞书 / Word / Notion）'),
+                }, busy === 'rich' ? '复制富文本中…' : '复制为富文本'),
               )
             : null,
           status.text !== ''

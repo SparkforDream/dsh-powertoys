@@ -10,7 +10,7 @@
  * Options:
  *   --skip-npm        Skip `npm publish`
  *   --skip-release    Skip GitHub Release API creation
- *   --proxy=<url>     Override HTTPS proxy (default: http://127.0.0.1:7897)
+ *   --proxy=<url>     Optional HTTPS proxy URL (or set HTTPS_PROXY)
  *   --message=<msg>   Custom git commit message
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -23,7 +23,7 @@ const ROOT = path.resolve(__dirname, '..');
 const REPO_OWNER = 'SparkforDream';
 const REPO_NAME = 'dsh-powertoys';
 const NPM_REGISTRY = 'https://registry.npmjs.org';
-const DEFAULT_PROXY = 'http://127.0.0.1:7897';
+const DEFAULT_PROXY = '';
 
 // Never stage or publish local agent/CI scratch directories or secrets.
 const FORBIDDEN_PREFIXES = ['.agents/', '.github/', '.env', 'node_modules/'];
@@ -200,10 +200,10 @@ async function main() {
   console.log(`\n=== dsh-powertoys Release Pipeline (${EXECUTE ? 'EXECUTE' : 'DRY-RUN'}) ===`);
   console.log(`Package : ${pkg.name}@${version} (tag: ${tag})`);
   console.log(`Branch  : ${branch}`);
-  console.log(`Proxy   : ${PROXY_URL}`);
+  console.log(`Proxy   : ${PROXY_URL || '(none)'}`);
   console.log(`Tag     : ${tagExists ? 'ALREADY EXISTS locally' : 'new tag will be created'}`);
   console.log(`Notes   : ${releaseNotes ? `${releaseNotes.split('\n').length} lines extracted from CHANGELOG.md` : 'MISSING in CHANGELOG.md!'}`);
-  console.log(`Files   : ${stageFiles.length} eligible change(s) (.agents/ and .github/ auto-excluded)`);
+  console.log(`Files   : ${stageFiles.length} eligible change(s) (ignored dirs excluded)`);
   for (const f of stageFiles) console.log(`  [${f.status}] ${f.path}`);
 
   if (branch !== 'main') throw new Error(`Refusing to release from non-main branch: ${branch}`);

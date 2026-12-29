@@ -3,9 +3,8 @@
  * Internal notification event bus (`notifyBus`).
  *
  * Centralizes lifecycle and alert signals (`turn-completed`, `approval-needed`,
- * `watchdog-alert`) into a single typed pub/sub stream so local system toasts,
- * taskbar/favicon badges, and future v1.0.0 remote push channels subscribe to
- * one consistent source of truth without duplicating session-status watchers.
+ * `watchdog-alert`) into one pub/sub stream for local notifications, badges,
+ * and remote push channels.
  */
 
 const MAX_RECENT_EVENTS = 25

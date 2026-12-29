@@ -34,8 +34,8 @@ export function LayoutModeStage() {
       React.createElement('div', { className: 'dsh-powertoys-module-meta' },
         React.createElement('b', null, '界面排布方式'),
         React.createElement('small', null, hubMode
-          ? '总控收纳已开启：全部顶栏与对话框按钮已收进纸盒，仅在对话框右侧保留 1 枚总控按钮'
-          : '平铺展开（默认）：已开启的功能按原位展示在顶栏与对话框右侧，快捷键随时可呼出总控台'),
+          ? '顶栏与输入框按钮收进总控台，仅保留 1 个入口'
+          : '已开启的功能直接显示在顶栏与输入框旁'),
       ),
       React.createElement('div', { className: 'dsh-powertoys-layout-controls' },
         React.createElement('div', {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑩: Unified PowerToys Command Hub (`commandPalette`).
+ * PowerToys Command Hub (`commandPalette`).
  *
  * Includes three coordinated pieces:
  *   1. `SessionHeaderBridge` — headless header subscriber publishing live
@@ -74,7 +74,7 @@ export function SessionHeaderBridge({ sessionId, useSessions, useChat, useProjec
     : undefined
   const sessionTitle = typeof useSessions === 'function' ? (useSessions(s => s?.byId?.[sessionId]?.title) ?? '') : ''
   const stats = typeof useProjection === 'function' ? useProjection('powertoysStats') : null
-  const nodes = typeof useChat === 'function' ? useChat(s => s?.legacy?.nodes) : undefined
+  const nodes = typeof useChat === 'function' ? useChat(s => s?.legacy?.nodes ?? s?.nodes) : undefined
 
   useEffect(() => {
     hubBridgeStore.publish({
@@ -208,8 +208,8 @@ export function buildHubCommands({
     items.push({
       id: 'export-download',
       group: '会话工具',
-      title: '下载纯净 Markdown（.md）',
-      subtitle: bridge.sessionTitle ? `当前会话：${bridge.sessionTitle}` : '导出当前会话对话记录',
+      title: '下载 Markdown（.md）',
+      subtitle: bridge.sessionTitle ? `当前会话：${bridge.sessionTitle}` : '导出当前会话记录',
       keywords: 'export markdown download md 导出 下载',
       disabled: !bridge.sessionId,
       icon: 'download',
@@ -217,8 +217,8 @@ export function buildHubCommands({
     items.push({
       id: 'export-html',
       group: '会话工具',
-      title: '导出排版网页（.html）',
-      subtitle: '生成单文件离线可打印对话归档',
+      title: '导出网页（.html）',
+      subtitle: '生成单文件离线可打印归档',
       keywords: 'export html print web 导出 网页 打印',
       disabled: !bridge.sessionId,
       icon: 'download',
@@ -227,7 +227,7 @@ export function buildHubCommands({
       id: 'export-json',
       group: '会话工具',
       title: '导出结构化数据（.json）',
-      subtitle: '导出带轮次与统计元数据的标准 JSON',
+      subtitle: '导出带轮次与统计元数据的 JSON',
       keywords: 'export json data 导出 数据',
       disabled: !bridge.sessionId,
       icon: 'download',
@@ -235,8 +235,8 @@ export function buildHubCommands({
     items.push({
       id: 'export-copy',
       group: '会话工具',
-      title: '复制纯净 Markdown 到剪贴板',
-      subtitle: '按已设导出选项生成干净对话正文',
+      title: '复制 Markdown',
+      subtitle: '按当前导出选项复制正文',
       keywords: 'copy markdown clipboard 复制',
       disabled: !bridge.sessionId,
       icon: 'download',
@@ -244,8 +244,8 @@ export function buildHubCommands({
     items.push({
       id: 'export-rich-copy',
       group: '会话工具',
-      title: '复制当前会话富文本（飞书 / Word / Notion）',
-      subtitle: '双格式写入 HTML + 纯文本，粘贴保留标题与表格',
+      title: '复制为富文本',
+      subtitle: '粘贴到文档软件时保留标题与表格排版',
       keywords: 'copy rich html word feishu notion 富文本 复制 表格',
       icon: 'download',
     })
@@ -255,7 +255,7 @@ export function buildHubCommands({
       id: 'reminders-clear-badge',
       group: '提醒与守卫',
       title: '清除任务栏 / 标签页提醒圆点',
-      subtitle: '立即消掉当前任务栏图标与网页标题上的未读圆点',
+      subtitle: '清除任务栏和标签页的未读圆点',
       keywords: 'badge dot clear taskbar favicon 圆点 清除 提醒',
       icon: 'bell',
     })
@@ -281,17 +281,17 @@ export function buildHubCommands({
         ? '已进入系统倒计时，点击立即中止'
         : `全部会话空闲后延迟 ${turnEnd.shutdownDelaySec} 秒执行`,
       keywords: 'power shutdown sleep hibernate 关机 睡眠 休眠 电源',
-      badge: (turnEnd.shutdownArmed || shutdown !== null) ? '已武装' : '',
+      badge: (turnEnd.shutdownArmed || shutdown !== null) ? '已待命' : '',
       icon: 'power',
     })
     const keepAwakeOn = layoutPrefs.keepAwakeWhileRunning === true
     items.push({
       id: 'turnend-keep-awake',
       group: '提醒与守卫',
-      title: keepAwakeOn ? '关闭长任务运行中防休眠' : '开启长任务运行中防休眠',
-      subtitle: keepAwakeOn ? '当前已开启：会话跑动时阻止系统自动睡眠，结束后立即释放' : '跑长代码任务或夜间挂机时防止电脑中途自动睡死',
+      title: keepAwakeOn ? '关闭运行中防休眠' : '开启运行中防休眠',
+      subtitle: keepAwakeOn ? '会话运行时阻止电脑自动睡眠，结束后恢复' : '长任务运行时防止电脑自动休眠',
       keywords: 'keep awake sleep caffeinate 防休眠 保活 挂机 睡眠',
-      badge: keepAwakeOn ? '保活中' : '',
+      badge: keepAwakeOn ? '已开启' : '',
       icon: 'power',
     })
   }
@@ -312,7 +312,7 @@ export function buildHubCommands({
       id: 'reload-page',
       group: '进程与控制',
       title: '刷新当前页面',
-      subtitle: '重新加载前端界面，不中断宿主进程',
+      subtitle: '重新加载界面，不中断运行中的任务',
       keywords: 'reload refresh 刷新 页面',
       icon: 'reload',
     })
@@ -321,7 +321,7 @@ export function buildHubCommands({
       id: 'lifecycle-restart',
       group: '进程与控制',
       title: confirmAction === 'restart' ? '再次点击确认重启 DSH' : '重启 DSH（桌面端）',
-      subtitle: restartOk ? '平滑退出并重新拉起桌面客户端' : (lifecycle?.capabilities?.restart?.reason || '仅桌面端支持'),
+      subtitle: restartOk ? '关闭并重新打开桌面客户端' : (lifecycle?.capabilities?.restart?.reason || '仅桌面端支持'),
       keywords: 'restart reboot 重启',
       disabled: !restartOk,
       danger: confirmAction === 'restart',
@@ -332,7 +332,7 @@ export function buildHubCommands({
       id: 'lifecycle-quit',
       group: '进程与控制',
       title: confirmAction === 'quit' ? '再次点击确认关闭 DSH' : '关闭 DSH',
-      subtitle: quitOk ? '安全退出宿主服务' : (lifecycle?.capabilities?.quit?.reason || '暂不可用'),
+      subtitle: quitOk ? '退出 DSH' : (lifecycle?.capabilities?.quit?.reason || '暂不可用'),
       keywords: 'quit exit close 关闭 退出',
       disabled: !quitOk,
       danger: confirmAction === 'quit',
@@ -813,7 +813,7 @@ export function CommandHubModal() {
 }
 
 /**
- * Document-level fallback keybinding (`Ctrl/Cmd+Shift+K` or `Ctrl/Cmd+Alt+Shift+P`)
+ * Document-level fallback keybinding (`Ctrl/Cmd+Alt+Shift+P`)
  * so the Command Hub opens reliably even when a host shortcut profile omits defaults.
  */
 export function scope_onHubKeydown(ctx) {

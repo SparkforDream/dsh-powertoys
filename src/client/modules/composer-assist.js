@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * T1 Composer Productivity Utilities (zero dependencies):
- *   - #42 Per-session Draft Vault (`dsh-powertoys:draft:<sessionId>`):
- *         400 ms debounced persistence, synchronous purge on submit, 14-day /
- *         30-session LRU pruning, automatic restore when returning to a session
- *         with an empty composer.
- *   - #38 Mixed CJK / English / Code Token Estimator pill:
- *         script-aware heuristic (~5-10% vs o200k/cl100k, < 1 KB, zero WASM),
- *         gentle large-payload warning above 20k tokens.
+ * Per-session draft vault and lightweight composer token estimator.
  */
 import { useEffect, useRef, useState } from '../react.js'
 import { DRAFT_VAULT_PREFIX } from '../constants.js'

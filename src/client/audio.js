@@ -234,20 +234,8 @@ function seedToDrift(seed) {
 }
 
 /**
- * Pure, deterministic **semantic earcon matrix** with anti-robot micro drift.
- *
- * Three distinct event vocabularies — each recognisable without looking at the
- * screen:
- *   - `turn-completed`  : bright rising two-note sine chord (`523.25` → `659.25` Hz)
- *   - `approval-needed` : gentle two-beat triangle pulse (`440` Hz × 2, +0.10 s)
- *   - `watchdog-alert`  : low descending pulse (`150` → `80` Hz) through a
- *                         `300 Hz` low-pass filter
- *
- * Anti-habituation ("anti-robot") micro drift: every note's frequency and
- * peak gain is shifted by ±1.5 % deterministically from `driftSeed` (or a fresh
- * random value when the seed is not numeric) so repeated alerts never sound
- * like an identical machine loop. When `reducedMotion` is true the drift is
- * zeroed and volume is scaled by 0.85 for ear protection.
+ * Semantic earcon generator for turn-completed, approval-needed, and watchdog-alert
+ * with optional ±1.5% micro-drift (zeroed and scaled when reducedMotion is set).
  *
  * @param {'turn-completed'|'approval-needed'|'watchdog-alert'} eventKind
  * @param {{ volume?: number, driftSeed?: number|null, reducedMotion?: boolean }} [options]

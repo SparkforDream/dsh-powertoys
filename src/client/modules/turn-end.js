@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑥: Non-persistent turn-end alarm and delayed Windows power actions (`turnEnd`).
+ * Non-persistent turn-end alarm and delayed Windows power actions (`turnEnd`).
  * Includes the frame-wide `TurnEndRuntime` overlay AND the `TurnEndComposerControls`
  * quick switches (with Liquid Glass popovers) mounted inside the chat composer bar.
  */
@@ -243,8 +243,8 @@ export function TurnEndRuntime({ useSessionStatus }) {
   const layoutPrefs = useLayoutPrefs()
   const keepAwakeHeldRef = useRef(false)
 
-  // #17 Keep Awake: hold an OS execution-state lock strictly while at least one
-  // session is actively running, and release immediately on idle/toggle/unmount.
+  // Hold an OS execution-state lock while at least one session is running,
+  // and release immediately on idle/toggle/unmount.
   useEffect(() => {
     const shouldHold = enabled && layoutPrefs.keepAwakeWhileRunning === true && runningBits !== ''
     const keepDisplay = layoutPrefs.keepAwakeDisplay === true
@@ -256,7 +256,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
       return undefined
     }
     const pulse = () => {
-      if (!tabSync.isLeader()) return
+      if (!tabSync.isLeaderTab()) return
       keepAwakeHeldRef.current = true
       void syncKeepAwakeOnHost('acquire', { keepDisplay, reason: 'running-session' })
     }
@@ -378,7 +378,7 @@ export function TurnEndRuntime({ useSessionStatus }) {
             ? `每隔 ${alarm.intervalSec} 秒重复响铃，点击下方按钮立即停止。`
             : alarm.timedOut
               ? '已达最长提醒时长，响铃已自动停止。'
-              : '单次提醒已完成，本次开关已自动复位。'),
+              : '本轮任务已完成。'),
         React.createElement('div', { className: 'dsh-powertoys-alarm-actions' },
           React.createElement('button', {
             type: 'button',
@@ -558,7 +558,7 @@ export function TurnEndComposerControls() {
       className: 'dsh-powertoys-composer-btn',
       title: turnEnd.alertArmed
         ? (turnEnd.alertRepeat ? `本轮完成后每 ${turnEnd.alertIntervalSec}s 响铃（点击关闭）` : '本轮完成后响铃一次（点击关闭）')
-        : '本轮完成后响铃提醒（开启并设置参数）',
+        : '本轮结束后响铃',
       'aria-label': '本轮完成后响铃开关',
       'aria-pressed': turnEnd.alertArmed ? 'true' : 'false',
       'data-role': 'composer-turnend-alert-btn',
@@ -574,7 +574,7 @@ export function TurnEndComposerControls() {
       className: 'dsh-powertoys-composer-btn',
       title: turnEnd.shutdownArmed
         ? `本轮完成后 ${turnEnd.shutdownDelaySec}s ${powerLabel}（点击关闭）`
-        : `本轮完成后自动${powerLabel}（开启并设置参数）`,
+        : `本轮结束后自动${powerLabel}`,
       'aria-label': '本轮完成后电源动作开关',
       'aria-pressed': turnEnd.shutdownArmed ? 'true' : 'false',
       'data-role': 'composer-turnend-power-btn',
@@ -590,8 +590,8 @@ export function TurnEndComposerControls() {
       type: 'button',
       className: 'dsh-powertoys-composer-btn',
       title: keepAwakeOn
-        ? `长任务运行中防休眠：已开启（${keepDisplayOn ? '同时保持亮屏' : '允许息屏'}，点击关闭）`
-        : '长任务运行中防休眠（点击独立开启，不会触发关机）',
+        ? `运行中防休眠：已开启（${keepDisplayOn ? '保持亮屏' : '允许息屏'}，点击关闭）`
+        : '运行中防休眠',
       'aria-label': '长任务运行中防休眠开关',
       'aria-pressed': keepAwakeOn ? 'true' : 'false',
       'data-role': 'composer-turnend-keepawake-btn',
@@ -803,7 +803,7 @@ export function TurnEndComposerControls() {
         ),
 
         React.createElement('div', { className: 'dsh-powertoys-glass-hint' },
-          '仅在有会话运行时阻止系统自动睡眠，全部跑完后立即释放；独立生效，不会启动任务完成关机。'),
+          '会话运行期间阻止电脑自动睡眠，全部结束后恢复。'),
       ),
   )
 }

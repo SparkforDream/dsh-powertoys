@@ -78,15 +78,15 @@ export const MODULES = [
     id: 'find',
     slotId: FIND_ID,
     title: '会话内查找',
-    description: '在当前会话中搜索、高亮并跳转匹配项，支持大纲导航（跳提问 / 跳报错 / 书签）、原生工作区搜索跳转联动高亮与 Ctrl/Cmd+Shift+F。',
+    description: '搜索并高亮当前会话内容，支持大纲书签与 Ctrl/Cmd+Shift+F。',
     keywords: ['查找', '搜索', '高亮', '大纲', '书签', '跳提问', '跳报错', 'ctrl+shift+f'],
     defaultEnabled: true,
   },
   {
     id: 'exportMd',
     slotId: EXPORT_MD_ID,
-    title: '一键导出会话（MD / HTML / JSON）',
-    description: '在会话顶部添加下载图标，支持导出纯净 Markdown、独立可打印网页 HTML 或结构化 JSON，并可按对话轮次范围切片导出。',
+    title: '导出会话',
+    description: '在会话顶部导出 Markdown、HTML 或 JSON，支持按轮次导出。',
     keywords: ['导出', 'markdown', 'md', 'html', 'json', 'csv', '表格导出', '富文本复制', '切片'],
     defaultEnabled: true,
   },
@@ -94,7 +94,7 @@ export const MODULES = [
     id: 'reload',
     slotId: RELOAD_ID,
     title: '刷新与控制菜单',
-    description: '在会话顶部添加快捷控制菜单，支持刷新页面、重启 DSH（桌面端）与关闭 DSH。',
+    description: '在会话顶部快捷刷新页面、重启或关闭 DSH。',
     keywords: ['刷新', '重启', '关闭', '退出', '控制菜单'],
     defaultEnabled: true,
   },
@@ -102,7 +102,7 @@ export const MODULES = [
     id: 'alert',
     slotId: ALERT_ID,
     title: '需要确认时重复提醒',
-    description: '审批弹窗或提问弹窗出现后，按设定间隔循环播放提示音直到处理完成，避免错过确认。',
+    description: '审批或提问弹窗出现后循环播放提示音，直到处理完成。',
     keywords: ['审批提醒', '确认提醒', '提问提醒', '提示音', '音效', '自定义音频', '重复响铃'],
     defaultEnabled: true,
   },
@@ -110,15 +110,15 @@ export const MODULES = [
     id: 'turnEnd',
     slotId: TURNEND_ID,
     title: '本轮结束提醒、电源与防休眠',
-    description: '输入框独立快捷开关：分别控制本轮结束响铃、完成后延迟关机/睡眠/休眠，以及长任务运行中自动防休眠保活（彼此独立，互不干扰）。',
+    description: '在输入框旁快捷开启本轮结束响铃、完成后关机/睡眠/休眠，以及运行中防休眠。',
     keywords: ['本轮结束', '关机', '睡眠', '休眠', '电源', '防休眠', '防睡眠', '保活', '保持亮屏', '响铃'],
     defaultEnabled: true,
   },
   {
     id: 'watchdog',
     slotId: WATCHDOG_ID,
-    title: '思考看门狗（雷霆大思考报警）',
-    description: '只读旁路监听思考流、回复正文与工具调用：实时揪出复读死循环、正文刷屏、工具交替乒乓、跨工具连续报错与整轮累计空转，弹卡展示命中原句并支持本轮静音与响铃（绝不擅自强停）。',
+    title: '思考看门狗',
+    description: '监测思考、正文或工具调用的死循环与刷屏，弹窗提示并支持响铃或本轮静音。',
     keywords: ['看门狗', '雷霆大思考', '死循环', '复读', '刷屏', '空转', '报警'],
     defaultEnabled: true,
   },
@@ -126,7 +126,7 @@ export const MODULES = [
     id: 'snippets',
     slotId: COMPOSER_SNIPPETS_ID,
     title: '快捷提示词库',
-    description: '在对话框右侧一键插入常用指令模板，支持分组检索、自定义增删、会话草稿箱与输入 Token 估算，纯本地存储。',
+    description: '在输入框旁一键插入常用提示词模板，支持分组管理、自动存草稿与字数估算。',
     keywords: ['提示词', '模板', '片段', '草稿箱', '草稿', 'token', '字数估算'],
     defaultEnabled: true,
   },
@@ -134,7 +134,7 @@ export const MODULES = [
     id: 'commandPalette',
     slotId: HUB_OVERLAY_ID,
     title: '命令总控面板',
-    description: '快捷键（Ctrl/Cmd+Alt+Shift+P）随时模糊检索并执行全部 PowerToys 功能；开启顶部「总控收纳」时作为全界面唯一纸盒入口。',
+    description: '按 Ctrl/Cmd+Alt+Shift+P 快速执行所有功能；开启「总控收纳」后收纳全部界面按钮。',
     keywords: ['命令总控', '总控', '总控收纳', '命令面板', '纸盒', '快捷键', 'frecency'],
     defaultEnabled: true,
   },
@@ -142,30 +142,23 @@ export const MODULES = [
     id: 'reminders',
     slotId: REMINDERS_ID,
     title: '后台提醒与任务栏圆点',
-    description: '后台会话完成或等待确认时，支持在 Windows 任务栏图标 / 网页标签页叠加可自定义颜色与大小的提醒圆点，并可选弹原生系统通知。',
+    description: '后台会话完成或等待确认时，在任务栏图标或标签页显示提醒圆点，可选弹系统通知。',
     keywords: ['后台提醒', '任务栏', '红点', '圆点', '徽标', '系统通知', '气泡通知'],
     defaultEnabled: true,
   },
   {
     id: 'remoteNotify',
     slotId: REMOTE_NOTIFY_ID,
-    title: '手机远程推送（多通道）',
-    description: '离开电脑也不漏看：通过本地 Host 路由支持 Bark、飞书、钉钉、企业微信、Telegram、ntfy 与通用 Webhook，带防打扰冷却、最短耗时门槛与备份默认凭据脱敏。',
+    title: '手机远程推送',
+    description: '将完成、审批与告警推送到 Bark、飞书、钉钉、企业微信、Telegram、ntfy 或 Webhook。',
     keywords: ['手机推送', '远程推送', '推送', 'bark', '飞书', '钉钉', '企业微信', 'telegram', 'ntfy', 'webhook'],
     defaultEnabled: false,
   },
 ]
 
 /**
- * Structured module search matcher for Settings 2.0.
- *
- * Deliberately matches ONLY against the module's title, curated feature/sub-option
- * `keywords`, and (for >=2-char ASCII tokens) exact/prefix module `id` — NEVER
- * free-text prose in `description`, so incidental words in explanations (e.g.
- * "导出默认凭据脱敏" inside remoteNotify) do not produce surprising false hits.
- *
- * Returns `{ matched, via, matchedKeyword }` where `via` is `'all' | 'title' |
- * 'keyword' | 'id' | null` so the UI can explain non-title matches transparently.
+ * Matches a module query against title, curated keywords, and >=2-char ASCII ids
+ * (excluding free-text descriptions to avoid incidental false hits).
  */
 export function matchSettingsModule(mod, rawQuery) {
   const tokens = String(rawQuery ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean)

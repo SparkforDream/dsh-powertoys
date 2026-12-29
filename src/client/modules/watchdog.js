@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑧: Read-only Watchdog overlay (`watchdog`).
+ * Watchdog alert overlay (`watchdog`).
  *
  * Subscribes to `/powertoys/watchdog/stream` (SSE) while enabled, syncs user
  * preferences to `/powertoys/watchdog/config`, renders Liquid Glass alert cards
@@ -395,7 +395,7 @@ export function WatchdogOverlay({ openSession }) {
           React.createElement('span', {
             className: 'dsh-powertoys-wd-badge',
             'data-severity': alert.severity,
-          }, isCritical ? '确诊异常' : '温和提醒'),
+          }, isCritical ? '异常告警' : '提醒'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-wd-summary' }, alert.summary),
         (() => {
@@ -413,7 +413,7 @@ export function WatchdogOverlay({ openSession }) {
                 type: 'button',
                 className: 'dsh-powertoys-wd-btn',
                 'data-action': 'archive-handoff',
-                title: '把当前会话整理成带 Frontmatter 与问答目录的交接笔记，写入 Obsidian 或下载 Markdown',
+                title: '导出当前会话为交接笔记（Obsidian 或 Markdown）',
                 onClick: () => { void handleArchiveHandoff(alert) },
               }, '归档交接笔记'),
               handoffMsg.id === alert.id && handoffMsg.text !== ''

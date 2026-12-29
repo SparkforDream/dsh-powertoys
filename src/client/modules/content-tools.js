@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * T1 Content Utilities (zero dependencies):
- *   - #16 Markdown table -> RFC 4180 CSV download with UTF-8 BOM (Excel-safe CJK)
- *   - #43 Dual-MIME rich text copy (`ClipboardItem` text/html + text/plain)
- *         for pasting cleanly into Feishu / Word / Notion / terminals.
+ * Markdown table CSV export and dual-MIME rich text copy utilities.
  */
 import { useEffect } from '../react.js'
 
@@ -168,8 +165,8 @@ export async function copyActiveConversationRichText() {
     mode: res.mode,
     chars: plainText.length,
     message: res.mode === 'rich'
-      ? `已复制富文本（${plainText.length} 字，可直接粘贴到飞书/Word/Notion）`
-      : `已复制纯文本（${plainText.length} 字，当前环境不支持富文本剪贴板）`,
+      ? `已复制富文本（${plainText.length} 字）`
+      : `已复制纯文本（${plainText.length} 字）`,
   }
 }
 
@@ -224,7 +221,7 @@ function injectTableCsvButtons() {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.textContent = '导出 CSV'
-    btn.title = '导出当前表格为带 UTF-8 BOM 的 CSV（Excel 打开中文不乱码）'
+    btn.title = '导出表格为 CSV'
     btn.style.cssText = 'appearance:none;border:1px solid var(--dsw-alias-border-primary, rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-2, rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary, inherit);border-radius:6px;padding:2px 8px;font-size:11px;line-height:1.5;cursor:pointer;'
     btn.addEventListener('click', event => {
       event.preventDefault()

@@ -340,9 +340,9 @@ export function sanitizeRemindersPrefs(raw) {
 }
 
 export const WATCHDOG_SENSITIVITY_OPTIONS = [
-  { id: 'conservative', label: '保守（极少打扰，适合重度长推理）' },
-  { id: 'standard', label: '标准（推荐，中英双语均衡）' },
-  { id: 'sensitive', label: '敏感（更早介入，适合快模型/省额度）' },
+  { id: 'conservative', label: '保守（适合长推理）' },
+  { id: 'standard', label: '标准（推荐）' },
+  { id: 'sensitive', label: '敏感（更早提醒）' },
 ]
 
 export const DEFAULT_WATCHDOG_PREFS = {
@@ -1090,7 +1090,7 @@ export function importAllConfig(rawInput) {
     }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, importedKeys: [], error: '配置文件根节点必须是 JSON 对象' }
+    return { ok: false, importedKeys: [], error: '配置文件格式无效' }
   }
   if (parsed.plugin !== undefined && parsed.plugin !== 'dsh-powertoys') {
     return { ok: false, importedKeys: [], error: `不支持的插件配置来源：${String(parsed.plugin)}` }
@@ -1154,7 +1154,6 @@ export function importAllConfig(rawInput) {
     snippetGroupOrderStore.setOrder(data.snippetGroupOrder)
     importedKeys.push('snippetGroupOrder')
   } else if (data.snippetGroupOrder === undefined && data.snippets !== undefined) {
-    // Older Schema v2 backups predate snippetGroupOrder: smooth default [].
     snippetGroupOrderStore.setOrder([])
   }
   if (Array.isArray(data.bookmarks)) {
@@ -1180,8 +1179,6 @@ export function resetAllConfig() {
   snippetsStore.reset()
   snippetGroupOrderStore.reset()
   bookmarksStore.reset()
-  // One-shot intents are not persisted, but "恢复默认" must also drop an
-  // armed switch: leaving the machine set to power off after a reset would
-  // be the worst possible surprise.
+  // Also disarm one-shot intents on reset.
   turnEndStore.reset()
 }

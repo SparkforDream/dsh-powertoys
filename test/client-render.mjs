@@ -733,11 +733,13 @@ check('every category group exposes a collapse control', catGroups.every(g =>
   find(g, n => n.props?.['data-settings-cat-toggle'] !== undefined).length === 1,
 ), true)
 
-// Every module exposes a level-4 expander: the navigation depth is uniform, and
-// the four modules without dedicated settings render an explicit "no options"
-// panel instead of a dead-end.
+// Only modules with dedicated sub-settings expose a detail expander.
+const detailModuleIds = [
+  'alert', 'commandPalette', 'exportMd', 'find',
+  'reminders', 'remoteNotify', 'snippets', 'turnEnd', 'watchdog',
+]
 const expanders = find(tree, n => n.props?.['data-settings-module-toggle'] !== undefined)
-check('every module exposes a detail expander', expanders.map(e => e.props['data-settings-module-toggle']).sort(), [...moduleIds].sort())
+check('only modules with sub-settings expose a detail expander', expanders.map(e => e.props['data-settings-module-toggle']).sort(), [...detailModuleIds].sort())
 check('detail panels start open', expanders.every(e => e.props['aria-expanded'] === 'true'), true)
 
 // Collapsing a category hides its cards; expanding restores them.
@@ -764,7 +766,7 @@ check('detail panels start open', expanders.every(e => e.props['aria-expanded'] 
   check('collapsing a module marks its detail closed', after.props['aria-expanded'], 'false')
   const otherOpen = find(settings.tree, n => n.props?.['data-settings-module-toggle'] !== undefined)
     .filter(n => n.props['aria-expanded'] === 'true')
-  check('other module detail panels stay open', otherOpen.length, moduleIds.length - 1)
+  check('other module detail panels stay open', otherOpen.length, detailModuleIds.length - 1)
   find(settings.tree, n => n.props?.['data-settings-module-toggle'] === 'find')[0].props.onClick()
   await flush()
 }

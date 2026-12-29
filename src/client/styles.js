@@ -605,11 +605,6 @@ export const CSS = `
   background: rgba(245, 166, 35, .2);
   color: #e5a03b;
 }
-.dsh-powertoys-glass-hint {
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--dsw-alias-label-secondary, rgba(233, 233, 236, .62));
-}
 .dsh-powertoys-glass-close {
   border: 0; background: transparent; color: inherit; cursor: pointer;
   width: 22px; height: 22px; border-radius: 999px; font-size: 15px; line-height: 1;
@@ -1189,7 +1184,7 @@ export const CSS = `
   border-color: transparent;
 }
 
-/* ---------------- v0.8.0: Outline Bookmarks ---------------- */
+/* ---------------- Outline Bookmarks ---------------- */
 .dsh-powertoys-outline-row {
   display: flex;
   align-items: center;
@@ -1221,7 +1216,7 @@ export const CSS = `
   color: #f0b429;
 }
 
-/* ---------------- v0.8.0: Snippets Composer Popover & Admin ---------------- */
+/* ---------------- Snippets Composer Popover & Admin ---------------- */
 .dsh-powertoys-snippets-popover {
   width: min(340px, calc(100vw - 24px));
   right: 0;
@@ -1514,7 +1509,7 @@ export const CSS = `
   background: transparent;
 }
 
-/* ---------------- v0.8.0: Unified Hub Button & Liquid Glass Palette ---------------- */
+/* ---------------- Unified Hub Button & Command Palette ---------------- */
 .dsh-powertoys-hub-btn {
   position: relative;
 }
@@ -1675,7 +1670,7 @@ export const CSS = `
   background: rgba(128, 128, 128, .16);
 }
 
-/* ---------------- v0.8.0: Settings Paper-Box Pack & Burst Stage ---------------- */
+/* ---------------- Settings Layout Stage ---------------- */
 .dsh-powertoys-layout-card {
   margin-bottom: 14px;
   padding: 14px 16px;
@@ -1751,7 +1746,7 @@ export const CSS = `
   color: var(--dsw-alias-label-secondary, rgba(168,172,182,.75));
 }
 
-/* ---------------- v0.8.0: Full-Screen Real-Coordinate FLIP Flight Overlay ---------------- */
+/* ---------------- Full-Screen FLIP Flight Overlay ---------------- */
 .dsh-powertoys-flight-layer {
   position: fixed;
   inset: 0;
@@ -1787,7 +1782,7 @@ export const CSS = `
   line-height: 1;
 }
 
-/* ---------------- v0.8.0: Settings Plugin Self-Updater Card ---------------- */
+/* ---------------- Settings Plugin Self-Updater Card ---------------- */
 .dsh-powertoys-updater {
   margin-top: 12px;
   padding: 12px 14px;
@@ -1878,7 +1873,7 @@ export const CSS = `
   color: #f59e0b;
 }
 
-/* ---------------- v0.9.0: Export format/range, Reminders & Config Presets ---------------- */
+/* ---------------- Export, Reminders & Config Presets ---------------- */
 .dsh-powertoys-export-seg {
   display: flex;
   gap: 4px;

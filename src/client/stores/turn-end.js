@@ -4,21 +4,7 @@
  */
 import { useEffect, useState } from '../react.js'
 
-/* ------------------------------------------------------------------ *
- * Turn-end one-shot intents
- *
- * Two switches act exactly once, when the AI finishes its whole reply:
- * ring a reminder (optionally repeating), and/or shut the machine down.
- *
- * Both are ARMED BY HAND, EVERY TURN. Nothing here reaches localStorage:
- * an arming that survived a restart would mean the next session shuts the
- * machine down because of a click made days ago. The store lives in module
- * scope, so it survives a hot reload of the components that read it and
- * dies with the page — the lifetime a one-shot intent should have.
- *
- * Firing disarms. That is the contract the user asked for: after one
- * trigger you must switch it back on yourself.
- * ------------------------------------------------------------------ */
+// One-shot intents stay in memory (never persisted) and disarm after firing.
 
 export const POWER_ACTION_LABELS = {
   shutdown: '关机',

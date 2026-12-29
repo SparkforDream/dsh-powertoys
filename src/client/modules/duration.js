@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ④: Honest AI working duration badge and breakdown popover (`duration`).
+ * Working duration badge and breakdown popover (`duration`).
  */
 import { React, useEffect, useMemo, useRef, useState } from '../react.js'
 import { PANEL_ID, hostRouteUrl } from '../constants.js'
@@ -84,9 +84,9 @@ export function PowerToysBadge({ useProjection, useChat }) {
   const hubMode = useHubMode()
   const concealed = useSlotConcealed('duration')
   const stats = useProjection('powertoysStats')
-  const nodes = useChat(s => s.legacy.nodes)
+  const nodes = typeof useChat === 'function' ? useChat(s => s?.legacy?.nodes ?? s?.nodes) : undefined
   const fallback = useMemo(
-    () => enabled && (stats === undefined || stats === null) && nodes !== undefined
+    () => enabled && (stats === undefined || stats === null) && typeof nodes?.values === 'function'
       ? foldNodes(nodes.values())
       : null,
     [enabled, stats, nodes],
@@ -247,7 +247,7 @@ export function PowerToysBadge({ useProjection, useChat }) {
       return React.createElement('div', { className: 'dsh-powertoys-note' }, '正在汇总最近 7 天 AI 工作时长…')
     }
     if (globalStats === null) {
-      return React.createElement('div', { className: 'dsh-powertoys-note' }, '暂未获取到跨会话统计汇总，请确认已重启 DSH 启用宿主路由。')
+      return React.createElement('div', { className: 'dsh-powertoys-note' }, '暂未获取到汇总数据，请重启 DSH 后重试。')
     }
     const daily = Array.isArray(globalStats.daily) ? globalStats.daily : []
     const maxMs = Math.max(1, ...daily.map(d => d.workMs || 0))
@@ -360,16 +360,16 @@ export function PowerToysBadge({ useProjection, useChat }) {
           ),
           React.createElement('dl', { className: 'dsh-powertoys-rows' },
             [
-              row('模型输出', modelMs, 'step/start → assistant/message'),
-              row('工具执行', toolMs, 'tool/call → tool/result，已减去审批和提问等待'),
-              row('等待你审批', approvalMs, 'approval/asked → approval/decided'),
-              askMs > 0 ? row('等待你回答', askMs, 'ask_user_question 的 tool/call → tool/result') : null,
-              row('步骤总跨度', source.busyMs ?? 0, 'step/start → step/end，含等待'),
+              row('模型输出', modelMs, '模型思考与输出耗时'),
+              row('工具执行', toolMs, '工具执行耗时（不含等待）'),
+              row('等待你审批', approvalMs, '等待审批耗时'),
+              askMs > 0 ? row('等待你回答', askMs, '等待回答耗时') : null,
+              row('步骤总跨度', source.busyMs ?? 0, '步骤总耗时（含等待）'),
             ].filter(part => part !== null).flat(),
           ),
           (approvalMs > 0 || askMs > 0)
             ? React.createElement('div', { className: 'dsh-powertoys-wait' },
-              `其中 ${precise(approvalMs + askMs)} 是在等你（审批 ${precise(approvalMs)} + 回答 ${precise(askMs)}），已从「工具执行」和「AI 工作时长」里扣除。`)
+              `已扣除等待时间 ${precise(approvalMs + askMs)}（审批 ${precise(approvalMs)}，回答 ${precise(askMs)}）。`)
             : null,
           tools.length > 0
             ? React.createElement('div', null,
@@ -393,8 +393,7 @@ export function PowerToysBadge({ useProjection, useChat }) {
             )
             : null,
           React.createElement('div', { className: 'dsh-powertoys-note' },
-            '数字来自宿主对会话日志的整体折叠，翻页、刷新都不改变它。'
-            + '各工具耗时已扣除审批等待。'),
+            '统计基于完整会话记录，不受翻页或刷新影响；工具耗时已扣除等待时间。'),
         ),
   )
 

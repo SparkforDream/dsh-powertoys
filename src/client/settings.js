@@ -287,7 +287,7 @@ export function PowerToysSettings() {
           React.createElement('small', null,
             turnEnd.alertArmed
               ? '已待命，所有运行中会话完成后弹出闹铃并自动复位'
-              : '非持久化单次开关：开一次用一次，点击弹窗按钮停铃'),
+              : '单次生效，触发后自动关闭，点击弹窗可停铃'),
         ),
         React.createElement('label', { className: 'dsh-powertoys-check' },
           React.createElement('input', {
@@ -380,7 +380,7 @@ export function PowerToysSettings() {
           React.createElement('small', null,
             turnEnd.shutdownArmed
               ? `已待命，所有运行中会话完成后触发延迟${powerLabel}并自动复位`
-              : '非持久化单次开关：开一次用一次，也可在对话框右下角快捷开启'),
+              : '单次生效，触发后自动关闭，也可在输入框旁快捷开启'),
         ),
         React.createElement('label', { className: 'dsh-powertoys-check' },
           React.createElement('input', {
@@ -436,13 +436,12 @@ export function PowerToysSettings() {
         ),
       ),
 
-      React.createElement('div', { className: 'dsh-powertoys-subdivider' },
-        '运行中防休眠（独立保活开关，无需开启上方关机待命；输入框亦有独立咖啡杯按钮一键切换）'),
+      React.createElement('div', { className: 'dsh-powertoys-subdivider' }, '运行中防休眠'),
 
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '长任务运行中自动防休眠'),
-          React.createElement('small', null, '有任意会话在运行期间通过系统保活锁防止电脑自动睡眠；全部跑完后立即释放（不阻塞结束后自动睡眠/休眠）'),
+          React.createElement('small', null, '会话运行期间阻止电脑自动睡眠，全部结束后恢复'),
         ),
         React.createElement('label', { className: 'dsh-powertoys-check' },
           React.createElement('input', {
@@ -509,7 +508,7 @@ export function PowerToysSettings() {
           React.createElement('div', { className: 'dsh-powertoys-field-label' }, ''),
           React.createElement('div', { className: 'dsh-powertoys-field-body' },
             React.createElement('span', { className: 'dsh-powertoys-file' },
-              '两个开关均不持久化：刷新页面或触发一次后即复位，多会话同时运行时会等全部结束再触发。'),
+              '以上开关均为单次生效，刷新页面或触发后自动复位，多会话同时运行时会等全部完成再触发。'),
           ),
         ),
     )
@@ -623,8 +622,8 @@ export function PowerToysSettings() {
 
     React.createElement('div', { className: 'dsh-powertoys-field' },
       React.createElement('div', { className: 'dsh-powertoys-field-label' },
-        React.createElement('b', null, '按事件区分语义声效（完成 / 审批 / 看门狗）'),
-        React.createElement('small', null, '完成 / 等待审批 / 看门狗告警分别使用不同音色，带 ±1.5% 防疲劳微漂移；关闭后回退为上方传统提示音'),
+        React.createElement('b', null, '按事件区分提示音'),
+        React.createElement('small', null, '完成、审批和看门狗告警分别使用不同音色，关闭后使用上方统一提示音'),
       ),
       React.createElement('div', { className: 'dsh-powertoys-field-body' },
         React.createElement('label', { className: 'dsh-powertoys-switch' },
@@ -632,7 +631,7 @@ export function PowerToysSettings() {
             id: 'dsh-powertoys-toggle-semantic-earcons',
             type: 'checkbox',
             'data-role': 'notify-semantic-earcons',
-            'aria-label': '按事件区分语义声效',
+            'aria-label': '按事件区分提示音',
             checked: config.semanticEarcons !== false,
             disabled: !alertEnabled,
             onChange: event => set({ semanticEarcons: event.target.checked }),
@@ -672,7 +671,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '大纲导航（跳提问 / 跳报错）'),
-          React.createElement('small', null, '需开启「会话内查找」才可使用；关闭仅隐藏大纲按钮，不影响查找'),
+          React.createElement('small', null, '在查找栏中显示提问、报错与书签大纲'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('label', { className: 'dsh-powertoys-switch' },
@@ -694,7 +693,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '联动工作区搜索定位高亮'),
-          React.createElement('small', null, '在左侧原生工作区搜索框点进命中的会话后，自动带入搜索词滚动定位并高亮'),
+          React.createElement('small', null, '从左侧搜索结果打开会话时，自动定位并高亮关键词'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('label', { className: 'dsh-powertoys-switch' },
@@ -765,15 +764,15 @@ export function PowerToysSettings() {
           ),
         ),
       ),
-      row('dsh-powertoys-export-thinking', '默认包含思考过程', '以 <details> 折叠块保留模型思考内容', 'includeThinking'),
-      row('dsh-powertoys-export-tools', '默认折叠附带工具调用', '勾选后附带折叠的工具参数与截断输出', 'includeTools'),
-      row('dsh-powertoys-export-stats', '默认附带 AI 耗时摘要', '在导出文档顶部写入 AI 实际工作时长摘要', 'includeStats'),
-      row('dsh-powertoys-export-rich-copy', '富文本双格式拷贝', '导出菜单与总控台支持同时写入 HTML 与纯文本，粘贴到飞书 / Word / Notion 保留排版', 'richCopyEnabled'),
-      row('dsh-powertoys-export-table-csv', '对话表格一键导出 CSV', '在对话内 Markdown 表格上方显示「导出 CSV」按钮（带 UTF-8 BOM，Excel 打开中文不乱码）', 'tableCsvEnabled'),
+      row('dsh-powertoys-export-thinking', '默认包含思考过程', '导出时保留折叠的思考过程', 'includeThinking'),
+      row('dsh-powertoys-export-tools', '默认折叠附带工具调用', '导出时附带折叠的工具调用记录', 'includeTools'),
+      row('dsh-powertoys-export-stats', '默认附带 AI 耗时摘要', '在导出文档顶部写入 AI 工作时长摘要', 'includeStats'),
+      row('dsh-powertoys-export-rich-copy', '复制为富文本', '粘贴到飞书、Word 或 Notion 时保留标题和表格排版', 'richCopyEnabled'),
+      row('dsh-powertoys-export-table-csv', '对话表格导出 CSV', '在对话表格上方显示「导出 CSV」按钮', 'tableCsvEnabled'),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
-          React.createElement('b', null, 'Obsidian 归档目录（本地绝对路径）'),
-          React.createElement('small', null, '填写本地 Obsidian 仓库目录后，导出弹层与上下文健康预警卡片可一键直写交接笔记（自动生成 Frontmatter 与问答目录）'),
+          React.createElement('b', null, 'Obsidian 归档目录'),
+          React.createElement('small', null, '填写本地 Obsidian 仓库路径，导出时可直接写入交接笔记'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('input', {
@@ -819,22 +818,22 @@ export function PowerToysSettings() {
     return React.createElement('div', { className: 'dsh-powertoys-sub' },
       toggleRow(
         'dsh-powertoys-hub-frecency',
-        '命令总控台 Frecency 智能排序',
-        '按使用频次与 48 小时时间衰减自动把常用命令排在前面',
+        '常用命令置顶',
+        '按近期使用频率自动将常用命令排在前面',
         'frecencyEnabled',
         paletteDisabled,
       ),
       toggleRow(
         'dsh-powertoys-draft-vault',
-        '输入框按会话防丢草稿箱',
-        '按会话隔离 400ms 防抖暂存草稿，发送时同步清理，切会话或刷新不丢字',
+        '自动保存草稿',
+        '按会话暂存未发送的内容，切换会话或刷新不丢失',
         'draftVaultEnabled',
         false,
       ),
       toggleRow(
         'dsh-powertoys-token-pill',
-        '输入框实时 Token 估算胶囊',
-        '中英代码混合轻量估算（零依赖），输入超 20k Token 时温和提醒',
+        '输入字数与 Token 估算',
+        '在输入框旁显示字数与 Token 估算，超过 20k 时提醒',
         'tokenEstimateEnabled',
         false,
       ),
@@ -887,7 +886,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '检测灵敏度'),
-          React.createElement('small', null, '按混合词元流统一衡量中英文思考；保守档更耐长推理，敏感档更早介入'),
+          React.createElement('small', null, '保守档适合长推理，敏感档更早提醒'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('select', {
@@ -903,8 +902,8 @@ export function PowerToysSettings() {
       ),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
-          React.createElement('b', null, '单步预算提醒上限'),
-          React.createElement('small', null, '单步纯思考超此估算 Token 时弹温和提醒（10k 约中文 1.3 万字 / 英文 4 万字符，填 0 关闭）'),
+          React.createElement('b', null, '单步思考提醒上限'),
+          React.createElement('small', null, '单步思考超过该 Token 数时提醒（填 0 关闭）'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('input', {
@@ -924,12 +923,12 @@ export function PowerToysSettings() {
           React.createElement('span', { className: 'dsh-powertoys-num' }, 'tok'),
         ),
       ),
-      switchRow('dsh-powertoys-wd-detect-text', '检测正文复读死循环', '回复正文末尾出现周期复读、编号套娃或刷屏时预警（正常长文与代码块不打扰）', 'detectTextLoop'),
-      switchRow('dsh-powertoys-wd-detect-tool', '检测工具循环与报错风暴', '捕获同参空转、A↔B 交替乒乓循环与跨工具连续报错', 'detectToolLoop'),
-      switchRow('dsh-powertoys-wd-detect-turn', '整轮累计空转温和提醒', '跨多步累计超高思考体量或高频工具空转时温和提示（默认仅弹卡片）', 'detectTurnChurn'),
-      switchRow('dsh-powertoys-wd-ring-critical', '确诊异常时响铃', '复读、打转或工具死循环时复用当前提示音立即提醒', 'ringOnCritical'),
-      switchRow('dsh-powertoys-wd-ring-warning', '温和预警也响铃', '疑似发散、单步超限或整轮空转时默认仅弹卡片，开启后同步响铃', 'ringOnWarning'),
-      switchRow('dsh-powertoys-wd-context-rot', '启用上下文健康 / 腐烂预警', '会话过长、工具连续报错或同一批文件反复返工超过阈值时，温和提醒先归档交接笔记再开新会话', 'contextRotEnabled'),
+      switchRow('dsh-powertoys-wd-detect-text', '检测正文复读死循环', '正文出现重复刷屏或编号死循环时提醒', 'detectTextLoop'),
+      switchRow('dsh-powertoys-wd-detect-tool', '检测工具循环与连续报错', '工具重复空转、来回循环或连续报错时提醒', 'detectToolLoop'),
+      switchRow('dsh-powertoys-wd-detect-turn', '整轮累计空转提醒', '整轮累计思考过长或工具调用过多时提醒', 'detectTurnChurn'),
+      switchRow('dsh-powertoys-wd-ring-critical', '异常告警时响铃', '检测到复读或工具死循环时播放提示音', 'ringOnCritical'),
+      switchRow('dsh-powertoys-wd-ring-warning', '一般提醒也响铃', '长思考或空转提醒时同步播放提示音', 'ringOnWarning'),
+      switchRow('dsh-powertoys-wd-context-rot', '长会话提醒', '会话过长、频繁报错或反复返工时，提醒归档并开启新会话', 'contextRotEnabled'),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '系统桌面通知'),
@@ -967,15 +966,15 @@ export function PowerToysSettings() {
         ? React.createElement('div', { className: 'dsh-powertoys-wd-status-bar', 'data-watchdog-status': 'true' },
           React.createElement('div', { className: 'dsh-powertoys-wd-status-row' },
             React.createElement('span', null,
-              `只读旁路运行中：监测 ${wdSnapshot.stats.trackedSessions ?? 0} 个会话 · 活跃流 ${wdSnapshot.stats.activeStreams ?? 0} · 累计预警 ${wdSnapshot.stats.totalAlertsRaised ?? 0} 次`
+              `运行中：监测 ${wdSnapshot.stats.trackedSessions ?? 0} 个会话 · 累计提醒 ${wdSnapshot.stats.totalAlertsRaised ?? 0} 次`
               + ((wdSnapshot.stats.mutedSessions ?? 0) > 0 ? ` · 本轮静音 ${wdSnapshot.stats.mutedSessions}` : '')),
           ),
           Array.isArray(wdSnapshot.recentHistory) && wdSnapshot.recentHistory.length > 0
             ? React.createElement('details', { className: 'dsh-powertoys-wd-history' },
-              React.createElement('summary', null, `最近触发记录（${wdSnapshot.recentHistory.length} 条，仅驻留内存）`),
+              React.createElement('summary', null, `最近触发记录（${wdSnapshot.recentHistory.length} 条）`),
               React.createElement('ul', { className: 'dsh-powertoys-wd-history-list' },
                 wdSnapshot.recentHistory.slice(0, 5).map(item => React.createElement('li', { key: item.id },
-                  React.createElement('b', null, `[${item.severity === 'critical' ? '确诊' : '温和'}] ${item.title}`),
+                  React.createElement('b', null, `[${item.severity === 'critical' ? '告警' : '提醒'}] ${item.title}`),
                   ' · ',
                   React.createElement('span', null, item.summary),
                 )),
@@ -1072,7 +1071,7 @@ export function PowerToysSettings() {
         disabled,
         onChange: event => setNewSnipContent(event.target.value),
       }),
-      React.createElement('div', { className: 'dsh-powertoys-snippet-admin-hint' }, '点击分组按组筛选，拖动或使用箭头调整分组与提示词顺序（快捷弹层仅做精简展示）。'),
+      React.createElement('div', { className: 'dsh-powertoys-snippet-admin-hint' }, '点击分组筛选，拖动或使用箭头调整顺序。'),
       React.createElement('div', {
         className: 'dsh-powertoys-outline-filters dsh-powertoys-snippet-groups',
         'data-snippet-admin-groups': 'true',
@@ -1287,8 +1286,8 @@ export function PowerToysSettings() {
       ),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
-          React.createElement('b', null, 'Win11 任务栏四态进度条'),
-          React.createElement('small', null, '运行中显示不确定进度、等待审批显示黄色暂停、看门狗确诊告警显示红色错误、空闲自动清除'),
+          React.createElement('b', null, '任务栏进度状态'),
+          React.createElement('small', null, '用任务栏状态条区分运行中、等待审批与告警（仅 Windows）'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('label', { className: 'dsh-powertoys-switch' },
@@ -1296,7 +1295,7 @@ export function PowerToysSettings() {
               id: 'dsh-powertoys-toggle-taskbar-progress',
               type: 'checkbox',
               'data-reminders-pref': 'taskbarProgressEnabled',
-              'aria-label': '启用 Win11 任务栏四态进度条（运行/审批/告警）',
+              'aria-label': '启用任务栏进度状态',
               checked: remindersPrefs.taskbarProgressEnabled !== false,
               disabled,
               onChange: event => remindersPrefsStore.set({ taskbarProgressEnabled: event.target.checked }),
@@ -1388,8 +1387,8 @@ export function PowerToysSettings() {
       ),
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
-          React.createElement('b', null, '即时调试'),
-          React.createElement('small', null, '直接点按验证任务栏叠加圆点与系统原生通知效果'),
+          React.createElement('b', null, '测试提醒'),
+          React.createElement('small', null, '测试当前提醒圆点与系统通知效果'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body dsh-powertoys-inline-btns' },
           React.createElement('button', {
@@ -1469,7 +1468,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '推送通道'),
-          React.createElement('small', null, '全部请求经由本地 Host 路由发出（零 CORS、自动继承系统代理，导出配置时默认脱敏凭据）'),
+          React.createElement('small', null, '选择推送通道（导出配置时自动隐藏密钥）'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('select', {
@@ -1491,7 +1490,7 @@ export function PowerToysSettings() {
         ? textInput('Webhook URL', '群机器人或自定义 Webhook 接收地址（仅支持 http/https）', 'url', 'https://...', 'password')
         : null,
       (p === 'feishu' || p === 'dingtalk')
-        ? textInput('加签密钥 Secret（可选）', '机器人启用签名校验时填写，将在 Host 侧自动计算 HMAC-SHA256', 'secret', 'SEC...（留空则不加签）', 'password')
+        ? textInput('加签密钥 Secret（可选）', '机器人启用加签校验时填写', 'secret', 'SEC...（留空则不加签）', 'password')
         : null,
       p === 'telegram' ? textInput('Bot Token', '由 @BotFather 生成的 Bot Token', 'botToken', '123456:ABC...', 'password') : null,
       p === 'telegram' ? textInput('Chat ID', '接收提醒的个人或群组 Chat ID', 'chatId', '例如 123456789') : null,
@@ -1500,7 +1499,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '防打扰策略'),
-          React.createElement('small', null, '默认仅在窗口失焦/后台且任务完成超过最短时长时推送（审批与看门狗告警免阈值直推）'),
+          React.createElement('small', null, '默认仅在后台且任务达到最短时长后推送；审批与看门狗告警立即推送'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('label', { className: 'dsh-powertoys-switch' },
@@ -1529,7 +1528,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-field' },
         React.createElement('div', { className: 'dsh-powertoys-field-label' },
           React.createElement('b', null, '连通性测试'),
-          React.createElement('small', null, '向当前配置的通道发送一条测试推送并显示真实耗时与返回状态'),
+          React.createElement('small', null, '发送测试消息以验证配置'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-field-body' },
           React.createElement('button', {
@@ -1538,7 +1537,7 @@ export function PowerToysSettings() {
             'data-remote-test-btn': 'true',
             onClick: async () => {
               setRemoteBusy(true)
-              setRemoteMsg({ tone: '', text: '正在通过 Host 路由发送测试推送…' })
+              setRemoteMsg({ tone: '', text: '正在发送测试推送…' })
               const res = await postRemoteNotify({ action: 'test', prefs: remotePrefs })
               const first = Array.isArray(res?.results) ? res.results[0] : null
               setRemoteBusy(false)
@@ -1598,9 +1597,6 @@ export function PowerToysSettings() {
       { id: 'stats', label: '7 日效率汇总 (/powertoys/stats-summary)', path: 'powertoys/stats-summary?days=7' },
       { id: 'remote', label: '远程推送路由 (/powertoys/remote-notify)', path: 'powertoys/remote-notify' },
       { id: 'badge', label: '任务栏圆点 (/powertoys/badge)', path: 'powertoys/badge' },
-      // `/watchdog/state` is the registered route; `/watchdog/status` never
-      // existed, so this probe reported FAIL on a healthy host and made the
-      // health check cry wolf about the one module that was fine.
       { id: 'watchdog', label: '思考看门狗 (/powertoys/watchdog/state)', path: 'powertoys/watchdog/state' },
       { id: 'update', label: '插件自更新 (/powertoys/update)', path: 'powertoys/update' },
       { id: 'keepAwake', label: '长任务防休眠 (/powertoys/keep-awake)', path: 'powertoys/keep-awake' },
@@ -1628,15 +1624,7 @@ export function PowerToysSettings() {
     setDiagBusy(false)
   }
 
-  /**
-   * Probe the host machine's external capabilities and copy the report.
-   *
-   * Complements `onRunDiagnostics`: that one proves the plugin's own routes
-   * answer; this one proves the *system* can do what the routes will ask of it
-   * (Windows Script Host, .NET compiler, PowerShell, shutdown). Those failures
-   * are invisible from the browser and unreproducible on the author's machine,
-   * so one paste replaces a round of guesswork.
-   */
+  // Probe host machine capabilities and copy the JSON report.
   const onCopyEnvDiagnostics = async () => {
     if (envDiagBusy) return
     setEnvDiagBusy(true)
@@ -1690,27 +1678,11 @@ export function PowerToysSettings() {
   ]
   const activeCat = MODULE_CATEGORIES.find(c => c.id === moduleCategory) ?? MODULE_CATEGORIES[0]
 
-  /**
-   * Modules that own a level-4 detail panel — every module.
-   *
-   * Kept as an explicit set rather than deleted so the render loop reads the
-   * same either way, and so a future module can be excluded deliberately rather
-   * than by forgetting to add it here.
-   */
-  const MODULE_DETAIL_IDS = new Set(MODULES.map(mod => mod.id))
+  const MODULE_DETAIL_IDS = new Set([
+    'find', 'exportMd', 'alert', 'turnEnd', 'watchdog',
+    'snippets', 'commandPalette', 'reminders', 'remoteNotify',
+  ])
 
-  /**
-   * Level-4 panel for one module: its existing settings surface, unchanged.
-   *
-   * Every module gets one — the four modules without dedicated settings render
-   * an explicit "this module has no options" panel rather than silently
-   * omitting the level, so the navigation depth is uniform and a user who
-   * expands `duration` learns why there is nothing to configure instead of
-   * wondering whether the expander is broken.
-   *
-   * @param mod - the module registry entry.
-   * @returns the level-4 panel element.
-   */
   const renderModuleDetail = mod => {
     switch (mod.id) {
       case 'find': return renderFindSubSettings()
@@ -1722,12 +1694,7 @@ export function PowerToysSettings() {
       case 'commandPalette': return renderCommandPaletteSubSettings()
       case 'reminders': return renderRemindersSubSettings()
       case 'remoteNotify': return renderRemoteNotifySubSettings()
-      default:
-        return React.createElement('div', { className: 'dsh-powertoys-module-body' },
-          React.createElement('small', {
-            style: { color: 'var(--dsw-alias-label-secondary, rgba(233,233,236,.58))' },
-          }, '该项没有可调参数：开关即全部设置。'),
-        )
+      default: return null
     }
   }
 
@@ -1880,7 +1847,7 @@ export function PowerToysSettings() {
                           }, detailOpen ? '▾' : '▸')
                         : null,
                     ),
-                    detailOpen ? renderModuleDetail(mod) : null,
+                    detailOpen && hasDetail ? renderModuleDetail(mod) : null,
                   )
                 }),
               ),
@@ -1894,8 +1861,8 @@ export function PowerToysSettings() {
     },
       React.createElement('div', { className: 'dsh-powertoys-updater-head' },
         React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
-          React.createElement('b', null, '一键健康自检'),
-          React.createElement('small', null, '检测全部 Host 路由连通性、系统通知权限与 CSS 高亮运行时能力'),
+          React.createElement('b', null, '运行状态检测'),
+          React.createElement('small', null, '检测本地服务连通性、通知权限与页面高亮支持'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
           React.createElement('button', {
@@ -1904,13 +1871,13 @@ export function PowerToysSettings() {
             'data-diag-action': 'run',
             disabled: diagBusy,
             onClick: () => { void onRunDiagnostics() },
-          }, diagBusy ? '自检中…' : '开始自检'),
+          }, diagBusy ? '检测中…' : '开始检测'),
           React.createElement('button', {
             type: 'button',
             className: 'dsh-powertoys-updater-btn',
             'data-diagnostics-action': 'env',
             disabled: envDiagBusy,
-            title: '实测本机脚本宿主、.NET 编译器、PowerShell 与关机命令是否可用，结果复制到剪贴板',
+            title: '检测本机运行环境并将结果复制到剪贴板',
             onClick: () => { void onCopyEnvDiagnostics() },
           }, envDiagBusy ? '探测中…' : '环境诊断'),
           diagReport
@@ -1939,7 +1906,7 @@ export function PowerToysSettings() {
             className: 'dsh-powertoys-updater-status',
             'data-tone': diagReport.routes.every(r => r.ok) ? 'ok' : 'warn',
           },
-            `${diagReport.routes.filter(r => r.ok).length}/${diagReport.routes.length} 条 Host 路由连通 · 高亮 API ${diagReport.highlightReady ? '正常' : '不可用'} · 通知权限 ${diagReport.notifyPerm}${diagCopyMsg ? ` · ${diagCopyMsg}` : ''}`,
+            `${diagReport.routes.filter(r => r.ok).length}/${diagReport.routes.length} 项服务正常 · 页面高亮 ${diagReport.highlightReady ? '正常' : '不可用'} · 通知权限 ${diagReport.notifyPerm}${diagCopyMsg ? ` · ${diagCopyMsg}` : ''}`,
           )
         : null,
       envDiagMsg.text
@@ -1958,7 +1925,7 @@ export function PowerToysSettings() {
       React.createElement('div', { className: 'dsh-powertoys-updater-head' },
         React.createElement('div', { className: 'dsh-powertoys-updater-meta' },
           React.createElement('b', null, '配置预设与导入导出'),
-          React.createElement('small', null, '一键切换场景预设，或备份/恢复全部开关、看门狗、提醒与提示词配置（Schema v2 · 默认脱敏推送凭据）'),
+          React.createElement('small', null, '一键切换预设，或导入导出配置（导出时自动隐藏推送密钥）'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
           React.createElement('button', {
@@ -2013,8 +1980,6 @@ export function PowerToysSettings() {
       }, '恢复默认'),
     ),
 
-    // Anchor: plugin self-updater ALWAYS sits below all feature modules and
-    // directly above the two author link badges. Future features go above this card.
     React.createElement('section', {
       className: 'dsh-powertoys-updater',
       'data-powertoys-updater': 'true',
@@ -2030,7 +1995,7 @@ export function PowerToysSettings() {
               ? React.createElement('span', { className: 'dsh-powertoys-updater-tag' }, '本地开发链接')
               : null,
           ),
-          React.createElement('small', null, '单独检查并下载更新 dsh-powertoys，不影响其他已装插件'),
+          React.createElement('small', null, '检查并更新当前插件'),
         ),
         React.createElement('div', { className: 'dsh-powertoys-updater-actions' },
           React.createElement('button', {

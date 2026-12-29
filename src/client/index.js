@@ -197,18 +197,7 @@ export function apply(ctx) {
   // activation per slot, so two separate calls would race for the same slot
   // instead of adding a second cell to it.
   injectSlot('shell.overlay', function* () {
-    /**
-     * Jump to a workspace session through whatever `uiWorkspace` exposes.
-     *
-     * Every failure path is made visible (notice + console warning); there is
-     * deliberately no return value. It used to return `{ ok, reason }`, but no
-     * caller — the watchdog button, the native-notification click, and the
-     * completion/approval reminders — ever read it, and the reminder paths
-     * `await` this function, so a resolved object only ever looked like a
-     * result nobody consumed.
-     *
-     * @param sessionId - target session id.
-     */
+    // Jump to a workspace session via `uiWorkspace`.
     const openWorkspaceSession = sessionId => {
       if (!sessionId) return
       const ws = getService('uiWorkspace')
@@ -216,9 +205,9 @@ export function apply(ctx) {
         ? 'openSession'
         : (typeof ws?.open === 'function' ? 'open' : null)
       if (!opener) {
-        const reason = ws ? 'uiWorkspace 服务存在，但没有 openSession 方法（可能被其他插件替换或宿主版本变更）' : '未找到 uiWorkspace 服务（宿主未提供或尚未就绪）'
+        const reason = ws ? 'uiWorkspace missing openSession/open' : 'uiWorkspace unavailable'
         console.warn(`[powertoys] 跳转会话失败：${reason}`)
-        showPowertoysNotice(`无法跳转到该会话：${reason}`)
+        showPowertoysNotice('无法跳转到该会话，请手动切换')
         return
       }
       try {
@@ -226,7 +215,7 @@ export function apply(ctx) {
       } catch (error) {
         const reason = String(error?.message ?? error)
         console.warn(`[powertoys] 跳转会话抛出异常：${reason}`)
-        showPowertoysNotice(`跳转会话失败：${reason}`)
+        showPowertoysNotice('无法跳转到该会话，请手动切换')
       }
     }
     const resolveSessionTitle = sessionId => {

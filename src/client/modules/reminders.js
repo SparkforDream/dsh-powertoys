@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑪: Background completion notifications & customizable taskbar/favicon badge (`reminders`).
+ * Background completion notifications and taskbar/favicon badge (`reminders`).
  *
  * Bridges DSH's native session status snapshot (`completionUnread` & `pendingInteraction`)
  * into three complementary channels via `notifyBus`:
@@ -169,7 +169,7 @@ export async function syncHostTaskbarBadge(action, prefs = remindersPrefsStore.g
     const body = await res.json().catch(() => null)
     return body ?? { ok: res.ok, supported: false }
   } catch {
-    return { ok: false, supported: false, error: 'badge route unavailable' }
+    return { ok: false, supported: false, error: '任务栏状态服务暂不可用' }
   }
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ①: Workspace folder opener button (`explorer`).
+ * Workspace folder opener button (`explorer`).
  */
 import { React, useCallback, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'

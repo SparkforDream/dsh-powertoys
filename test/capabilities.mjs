@@ -89,7 +89,7 @@ await checkAsync('probe reports failure when the host exits without running the 
   // that by pointing the probe at a real binary that ignores its arguments.
   const result = await probeWsh('C:\\Windows\\System32\\cmd.exe', 3000)
   assert.equal(result.ok, false)
-  assert.match(result.detail, /没有执行脚本|无法启动/)
+  assert.match(result.detail, /无法执行系统重启脚本|无法启动/)
 })
 
 await checkAsync('probe reports failure for a missing interpreter', async () => {
@@ -163,7 +163,7 @@ function makeRes() {
     assert.equal(res.statusCode, 409)
     const body = JSON.parse(res.payload)
     assert.equal(body.code, 'script-host-unavailable')
-    assert.match(body.message, /脚本宿主/)
+    assert.match(body.message, /无法自动重启或关闭/)
   })
   check('unavailable script host spawns nothing and writes nothing', () => {
     assert.equal(spawnCalls, 0)
@@ -200,7 +200,7 @@ function makeRes() {
     const body = JSON.parse(res.payload)
     assert.equal(body.code, 'wmi-spawn-blocked')
     assert.equal(body.ok, false)
-    assert.match(body.message, /WMI/)
+    assert.match(body.message, /安全软件拦截/)
     assert.equal(body.detail, 'WMI 启动子进程失败')
   })
   check('WMI-blocked script host writes no temp script and spawns nothing', () => {

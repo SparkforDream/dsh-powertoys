@@ -52,10 +52,10 @@ function renderFallbackCard(slotId, message, onRetry) {
     },
   },
   React.createElement('div', { style: { fontWeight: 600, marginBottom: '4px' } },
-    `DSH PowerToys 局部渲染异常（${slotId}）`,
+    'DSH PowerToys 面板加载异常',
   ),
   React.createElement('div', { style: { opacity: 0.85, marginBottom: '8px' } },
-    `该模块已自动隔离，不影响 DSH 其余功能。原因：${String(message || '未知错误')}`,
+    `原因：${String(message || '未知错误')}`,
   ),
   typeof onRetry === 'function'
     ? React.createElement('button', {

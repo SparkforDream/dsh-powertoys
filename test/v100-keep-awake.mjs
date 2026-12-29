@@ -189,7 +189,7 @@ function makeReq(method, bodyObj = null) {
   })
   const kaCmd = cmds.find(c => c.id === 'turnend-keep-awake')
   assert.ok(kaCmd, 'Command Hub must expose turnend-keep-awake when turnEnd is enabled')
-  assert.equal(kaCmd.badge, '保活中')
+  assert.equal(kaCmd.badge, '已开启')
 }
 
 // 5. Settings search matcher precision: never false-matches incidental description prose

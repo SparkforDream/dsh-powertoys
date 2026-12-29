@@ -264,7 +264,7 @@ console.log('\npower capabilities & sleep/hibernate:')
   const capsMissing = detectPowerCapabilities({ platform: 'win32', statSync: enoent, env: { SystemDrive: 'C:' } })
   check('missing hiberfil.sys marks hibernate unsupported', capsMissing.hibernate.supported, false)
   check('missing hiberfil.sys leaves sleep supported', capsMissing.sleep.supported, true)
-  check('missing hiberfil.sys explains hiberfil.sys', capsMissing.hibernate.reason.includes('hiberfil.sys'), true)
+  check('missing hiberfil.sys explains hibernate disabled', capsMissing.hibernate.reason.includes('休眠'), true)
 
   const capsBusy = detectPowerCapabilities({ platform: 'win32', statSync: ebusy, env: { SystemDrive: 'C:' } })
   check('kernel-locked hiberfil.sys (EBUSY) marks hibernate supported', capsBusy.hibernate.supported, true)

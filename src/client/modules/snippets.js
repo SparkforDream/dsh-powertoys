@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑨: Local Prompt Snippets Library (`snippets`).
+ * Local prompt snippets library (`snippets`).
  *
  * Provides one-click prompt template insertion into DSH's chat composer
  * (supporting both React-controlled `<textarea>` and `contenteditable` inputs
@@ -446,8 +446,8 @@ export function SnippetsComposerButton() {
           'data-powertoys-ui': 'token-pill',
           'data-warn': assist.metrics.warnLarge ? 'true' : 'false',
           title: assist.metrics.warnLarge
-            ? '输入体积较大（估算超过 20k Token），建议裁剪日志以防上下文退化'
-            : (assist.metrics.highEntropy ? '含长高熵串，实际 Token 可能高于估算值' : '估算 Token 与字数（中英代码混合启发式，零依赖）'),
+            ? '输入较长（约超 20k Token），建议精简后再发送'
+            : (assist.metrics.highEntropy ? '含较长随机字符或编码，实际 Token 数可能偏高' : '估算字数与 Token 数'),
           style: pillStyle,
         }, assist.restoredNotice ? `${assist.restoredNotice}${assist.pillText ? ` · ${assist.pillText}` : ''}` : assist.pillText),
       )
@@ -628,7 +628,7 @@ export function SnippetsComposerButton() {
       'aria-label': '快捷提示词库',
       'aria-haspopup': 'dialog',
       'aria-expanded': open ? 'true' : 'false',
-      title: '快捷提示词库（一键插入常用指令）',
+      title: '快捷提示词',
       onClick: () => {
         setOpen(prev => {
           const next = !prev

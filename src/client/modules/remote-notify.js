@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ⑫: Multi-channel mobile remote push runtime (`remoteNotify`).
- *
- * Subscribes to the unified `notifyBus` (`turn-completed`, `approval-needed`,
- * `watchdog-alert`), applies anti-spam cooldown & visibility gates, and
- * forwards normalized events to the authenticated Host route
- * `/powertoys/remote-notify` so outbound requests never hit browser CORS.
+ * Multi-channel mobile remote push runtime (`remoteNotify`).
  */
 import { useEffect, useRef } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
@@ -39,7 +34,7 @@ export function buildRemoteChannelPayload(prefs) {
 
 export async function postRemoteNotify({ action = 'send', prefs, event, fetchFn } = {}) {
   const fn = fetchFn ?? (typeof fetch === 'function' ? fetch : null)
-  if (typeof fn !== 'function') return { ok: false, error: '当前运行环境不支持 fetch' }
+  if (typeof fn !== 'function') return { ok: false, error: '当前环境不支持网络请求' }
   const cfg = prefs ?? remoteNotifyStore.getSnapshot().value
   if (!hasChannelCredentials(cfg)) {
     return { ok: false, error: '请先填写对应推送通道的 URL / Token 等凭据' }

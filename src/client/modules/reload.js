@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ②: Header Reload & DSH Lifecycle menu (`reload`).
- *
- * Clicking the top-right reload icon opens a Liquid Glass dropdown with:
- *   1. 刷新页面 — immediate `window.location.reload()`
- *   2. 重启 DSH — desktop-only (greyed out in Web mode), requires 2-step confirm
- *   3. 关闭 DSH — graceful host/app exit, requires 2-step confirm
+ * Header Reload & DSH Lifecycle menu (`reload`).
  */
 import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
@@ -26,8 +21,8 @@ const STALE_LIFECYCLE = {
   mode: 'stale',
   capabilities: {
     reload: { supported: true, reason: '' },
-    restart: { supported: false, reason: '宿主路由尚未加载，请先手动重启一次 DSH 生效' },
-    quit: { supported: false, reason: '宿主路由尚未加载，请先手动重启一次 DSH 生效' },
+    restart: { supported: false, reason: '请先手动重启一次 DSH 后使用' },
+    quit: { supported: false, reason: '请先手动重启一次 DSH 后使用' },
   },
 }
 
@@ -230,7 +225,7 @@ export function ReloadButton() {
           React.createElement('span', { className: 'dsh-powertoys-menu-ico' }, React.createElement(ReloadIcon)),
           React.createElement('span', { className: 'dsh-powertoys-menu-copy' },
             React.createElement('b', null, '刷新页面'),
-            React.createElement('small', null, '重新拉取页面文档与插件清单'),
+            React.createElement('small', null, '重新加载当前界面'),
           ),
         ),
 
@@ -241,7 +236,7 @@ export function ReloadButton() {
           'data-role': 'reload-action-restart',
           'data-confirm': confirming === 'restart' ? 'true' : 'false',
           disabled: !restartSupported || busy !== '',
-          title: restartSupported ? '温和关闭并重新启动 DSH 桌面端' : restartReason,
+          title: restartSupported ? '重启 DSH 桌面端' : restartReason,
           onClick: () => { void onLifecycleAction('restart') },
         },
           React.createElement('span', { className: 'dsh-powertoys-menu-ico' }, React.createElement(RestartIcon)),
@@ -275,7 +270,7 @@ export function ReloadButton() {
                 ? quitReason
                 : confirming === 'quit'
                   ? '再次点击立即退出，请确认没有运行中长任务'
-                  : lifecycle.mode === 'desktop' ? '优雅关闭桌面端主进程' : '优雅停止当前 DSH Web 服务'),
+                  : lifecycle.mode === 'desktop' ? '退出 DSH 客户端' : '停止 DSH 服务'),
           ),
         ),
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Module ③: In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
+ * In-conversation find bar, CSS Highlight API painting, and shortcuts (`find`).
  */
 import { React, useCallback, useEffect, useMemo, useRef, useState } from '../react.js'
 import { FIND_DISMISS_EVENT, FIND_OPEN_EVENT, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT } from '../constants.js'
@@ -716,8 +716,8 @@ export function FindBar() {
         className: 'dsh-powertoys-count',
         'data-empty': query !== '' && count === 0 ? 'true' : 'false',
         title: scopeFallback
-          ? '未找到聊天区容器 [data-chat-flow]：已退回全页搜索，结果可能包含侧栏或输入框内容。当前 DSH 版本可能已更改该结构。'
-          : (paintable ? undefined : '当前运行时没有 CSS Custom Highlight API：计数与跳转可用，高亮不可用'),
+          ? '未识别到对话区域，已切换为全页查找'
+          : (paintable ? undefined : '当前环境不支持文本高亮，仅支持计数与跳转'),
       }, query === ''
         ? ''
         : `${count === 0 ? 0 : index + 1}/${count}${scopeFallback ? ' · 全页' : ''}`),
@@ -821,7 +821,7 @@ export function FindBar() {
           visibleOutline.length === 0
             ? React.createElement('div', { className: 'dsh-powertoys-outline-empty' },
                 outlineScopeFallback
-                  ? '未找到聊天区容器 [data-chat-flow]，无法定位提问与报错节点。当前 DSH 版本可能已更改该结构，请升级插件。'
+                  ? '未能识别当前对话区域，请尝试更新插件'
                   : outlineFilter === 'bookmark'
                     ? '暂无书签，点右侧星标即可收藏关键节点'
                     : outlineFilter === 'error'
