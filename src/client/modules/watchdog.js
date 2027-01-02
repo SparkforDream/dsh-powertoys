@@ -254,6 +254,9 @@ export function WatchdogOverlay({ openSession }) {
     prefs.ringOnWarning,
     prefs.desktopNotify,
     prefs.contextRotEnabled,
+    prefs.detectTextLoop,
+    prefs.detectToolLoop,
+    prefs.detectTurnChurn,
   ])
 
   // Subscribe to SSE stream only while feature is enabled

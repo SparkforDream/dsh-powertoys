@@ -117,9 +117,13 @@ export function PowerToysSettings() {
   // localStorage quota); only its name is in the config.
   useEffect(() => {
     let alive = true
-    clipGet().then(dataUrl => {
-      if (alive) setClipName(dataUrl === null ? '' : config.fileName)
-    })
+    clipGet()
+      .then(dataUrl => {
+        if (alive) setClipName(dataUrl === null ? '' : config.fileName)
+      })
+      .catch(() => {
+        if (alive) setClipName('')
+      })
     return () => { alive = false }
   }, [config.fileName])
 
@@ -1591,37 +1595,41 @@ export function PowerToysSettings() {
   }
 
   const onRunDiagnostics = async () => {
+    if (diagBusy) return
     setDiagBusy(true)
     setDiagCopyMsg('')
-    const probes = [
-      { id: 'stats', label: '7 日效率汇总 (/powertoys/stats-summary)', path: 'powertoys/stats-summary?days=7' },
-      { id: 'remote', label: '远程推送路由 (/powertoys/remote-notify)', path: 'powertoys/remote-notify' },
-      { id: 'badge', label: '任务栏圆点 (/powertoys/badge)', path: 'powertoys/badge' },
-      { id: 'watchdog', label: '思考看门狗 (/powertoys/watchdog/state)', path: 'powertoys/watchdog/state' },
-      { id: 'update', label: '插件自更新 (/powertoys/update)', path: 'powertoys/update' },
-      { id: 'keepAwake', label: '长任务防休眠 (/powertoys/keep-awake)', path: 'powertoys/keep-awake' },
-      { id: 'env', label: '环境诊断 (/powertoys/diagnostics)', path: 'powertoys/diagnostics' },
-    ]
-    const routeResults = await Promise.all(probes.map(async p => {
-      const t0 = Date.now()
-      try {
-        const res = await fetch(hostRouteUrl(p.path))
-        return { ...p, ok: res.ok, status: res.status, ms: Date.now() - t0 }
-      } catch (err) {
-        return { ...p, ok: false, status: 0, ms: Date.now() - t0, error: err?.message || 'network' }
-      }
-    }))
-    const highlightReady = typeof window !== 'undefined' && Boolean(window.CSS?.highlights)
-    const notifyPerm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
-    setDiagReport({
-      checkedAt: new Date().toLocaleTimeString(),
-      routes: routeResults,
-      highlightReady,
-      notifyPerm,
-      enabledCount: MODULES.filter(m => features[m.id] !== false).length,
-      totalCount: MODULES.length,
-    })
-    setDiagBusy(false)
+    try {
+      const probes = [
+        { id: 'stats', label: '7 日效率汇总 (/powertoys/stats-summary)', path: 'powertoys/stats-summary?days=7' },
+        { id: 'remote', label: '远程推送路由 (/powertoys/remote-notify)', path: 'powertoys/remote-notify' },
+        { id: 'badge', label: '任务栏圆点 (/powertoys/badge)', path: 'powertoys/badge' },
+        { id: 'watchdog', label: '思考看门狗 (/powertoys/watchdog/state)', path: 'powertoys/watchdog/state' },
+        { id: 'update', label: '插件自更新 (/powertoys/update)', path: 'powertoys/update' },
+        { id: 'keepAwake', label: '长任务防休眠 (/powertoys/keep-awake)', path: 'powertoys/keep-awake' },
+        { id: 'env', label: '环境诊断 (/powertoys/diagnostics)', path: 'powertoys/diagnostics' },
+      ]
+      const routeResults = await Promise.all(probes.map(async p => {
+        const t0 = Date.now()
+        try {
+          const res = await fetch(hostRouteUrl(p.path))
+          return { ...p, ok: res.ok, status: res.status, ms: Date.now() - t0 }
+        } catch (err) {
+          return { ...p, ok: false, status: 0, ms: Date.now() - t0, error: err?.message || 'network' }
+        }
+      }))
+      const highlightReady = typeof window !== 'undefined' && Boolean(window.CSS?.highlights)
+      const notifyPerm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+      setDiagReport({
+        checkedAt: new Date().toLocaleTimeString(),
+        routes: routeResults,
+        highlightReady,
+        notifyPerm,
+        enabledCount: MODULES.filter(m => features[m.id] !== false).length,
+        totalCount: MODULES.length,
+      })
+    } finally {
+      setDiagBusy(false)
+    }
   }
 
   // Probe host machine capabilities and copy the JSON report.

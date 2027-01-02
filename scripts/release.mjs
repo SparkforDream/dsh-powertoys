@@ -69,10 +69,13 @@ const msgArg = argv.find(a => a.startsWith('--message='));
 const PROXY_URL = proxyArg ? proxyArg.slice('--proxy='.length) : (process.env.HTTPS_PROXY || DEFAULT_PROXY);
 
 function run(cmd, args, opts = {}) {
-  const res = spawnSync(cmd, args, {
+  const needsCmdWrapper = process.platform === 'win32' && (cmd === 'npm' || cmd === 'npx');
+  const spawnCmd = needsCmdWrapper ? (process.env.ComSpec || 'cmd.exe') : cmd;
+  const spawnArgs = needsCmdWrapper ? ['/d', '/s', '/c', cmd, ...args] : args;
+  const res = spawnSync(spawnCmd, spawnArgs, {
     cwd: ROOT,
     encoding: 'utf8',
-    shell: process.platform === 'win32' && (cmd === 'npm' || cmd === 'npx'),
+    shell: false,
     ...opts,
   });
   if (res.status !== 0) {
@@ -88,7 +91,7 @@ function readJson(relPath) {
 
 function extractChangelogSection(changelogText, version) {
   const escaped = version.replace(/\./g, '\\.');
-  const re = new RegExp(`^## \\[(?:v)?${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|\\Z)`, 'm');
+  const re = new RegExp(`^## \\[(?:v)?${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, 'm');
   const m = changelogText.match(re);
   return m ? m[1].trim() : '';
 }

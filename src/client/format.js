@@ -20,7 +20,8 @@ export function span(ms) {
 
 /** `h:mm:ss` / `m:ss`, for numbers that must read as clock time. */
 export function precise(ms) {
-  const total = Math.round((ms ?? 0) / 1000)
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0
+  const total = Math.round(safe / 1000)
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)
   const s = total % 60

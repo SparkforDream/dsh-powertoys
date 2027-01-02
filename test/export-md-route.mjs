@@ -18,7 +18,11 @@ import {
   buildExportFilename,
   readSessionEvents,
   registerExportMdRoute,
+  renderObsidianHandoffMarkdown,
+  renderSessionHtml,
   renderSessionMarkdown,
+  resolveUniqueObsidianPath,
+  sanitizeObsidianFilename,
 } from '../lib/host/export-md.js'
 
 let passed = 0
@@ -248,6 +252,43 @@ await test('route enforces auth, method, sessionId validation, 404, json & RFC 5
   assert.match(res.getHeader('content-type'), /text\/markdown/)
   assert.match(res.getHeader('content-disposition'), /filename\*=UTF-8''/)
   assert.ok(res.text.startsWith('# 中文标题测试'))
+})
+
+await test('nested 4-backtick tool output fences safely in Markdown & HTML without premature close', () => {
+  const nestedEvents = [
+    { type: 'user/message', time: t0, data: { source: { kind: 'user' }, content: '检查嵌套围栏' } },
+    { type: 'tool/call', time: t0 + 10, data: { callId: 'c4', name: 'read_file', arguments: '{}' } },
+    {
+      type: 'tool/result',
+      time: t0 + 20,
+      data: {
+        message: {
+          toolCallId: 'c4',
+          content: [{ type: 'tool-result', toolCallId: 'c4', content: 'before\n````js\nconsole.log(1)\n````\nafter' }],
+        },
+      },
+    },
+  ]
+  const md = renderSessionMarkdown(nestedEvents, { includeTools: true, now: t0 }).markdown
+  assert.ok(md.includes('`````text\nbefore\n````js\nconsole.log(1)\n````\nafter\n`````'), 'uses 5-backtick outer fence')
+  const html = renderSessionHtml(nestedEvents, { includeTools: true, now: t0 }).html
+  assert.ok(html.includes('before\n````js\nconsole.log(1)\n````\nafter'), 'HTML code block keeps inner 4-backtick fence intact')
+})
+
+await test('Obsidian YAML escapes Windows backslashes, blocks reserved names, and honors existsImpl', () => {
+  const handoff = renderObsidianHandoffMarkdown({
+    events: [{ type: 'user/message', data: { content: '测试路径转义' } }],
+    title: 'Win "path" \\test',
+    workspace: 'C:\\Users\\new\\tab\\repo',
+    now: t0,
+  })
+  assert.ok(handoff.markdown.includes('workspace: "C:\\\\Users\\\\new\\\\tab\\\\repo"'))
+  assert.ok(handoff.markdown.includes('title: "Win \\"path\\" \\\\test"'))
+  assert.equal(sanitizeObsidianFilename('CON'), 'note-CON.md')
+  assert.equal(sanitizeObsidianFilename('nul.md'), 'note-nul.md')
+  const seen = new Set(['C:\\vault\\demo.md'])
+  const resolved = resolveUniqueObsidianPath('C:\\vault', 'demo', p => seen.has(p))
+  assert.equal(resolved.filename, 'demo-2.md')
 })
 
 console.log(`\nALL EXPORT-MD ROUTE CHECKS PASSED (${passed})`)

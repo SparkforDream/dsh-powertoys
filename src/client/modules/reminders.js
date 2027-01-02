@@ -30,14 +30,14 @@ let originalDocTitle = null
 let faviconApplied = false
 
 function resolveBadgePx(size) {
-  if (typeof size === 'string' && size in BADGE_SIZE_DIAMETER) return BADGE_SIZE_DIAMETER[size]
+  if (typeof size === 'string' && Object.hasOwn(BADGE_SIZE_DIAMETER, size)) return BADGE_SIZE_DIAMETER[size]
   const n = Number(size)
   if (Number.isFinite(n)) return Math.max(10, Math.min(30, Math.round(n)))
   return 20
 }
 
 function resolveFaviconRatio(size) {
-  if (typeof size === 'string' && size in FAVICON_SIZE_RATIO) return FAVICON_SIZE_RATIO[size]
+  if (typeof size === 'string' && Object.hasOwn(FAVICON_SIZE_RATIO, size)) return FAVICON_SIZE_RATIO[size]
   const px = resolveBadgePx(size)
   return Math.max(0.24, Math.min(0.58, px / 48))
 }

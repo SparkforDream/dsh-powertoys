@@ -99,6 +99,14 @@ export function RemoteNotifyRuntime() {
       const crossTabTtl = Math.max(10000, (Number(cfg.cooldownSec) || 0) * 1000)
       if (!claimCrossTabNotification(`remote:${dedupeKey}`, crossTabTtl)) return
       cooldownRef.current.set(dedupeKey, now)
+      if (cooldownRef.current.size > 256) {
+        const ttlMs = Math.max(10000, (Number(cfg.cooldownSec) || 0) * 1000)
+        for (const [k, ts] of cooldownRef.current.entries()) {
+          if (now - ts >= ttlMs || cooldownRef.current.size > 256) {
+            cooldownRef.current.delete(k)
+          }
+        }
+      }
 
       const title = entry.title || (entry.sessionTitle ? `${entry.sessionTitle} · 状态提醒` : 'DeepSeek Harness 提醒')
       const body = cfg.privacyMode === 'with-summary' && entry.summary

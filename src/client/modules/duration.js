@@ -29,7 +29,8 @@ export function foldNodes(nodes) {
     if (node === null || typeof node !== 'object') continue
     if (node.kind === 'tool-result') {
       if (node.callTime === null || node.callTime === undefined) continue
-      const ms = Math.max(0, node.time - node.callTime)
+      const delta = Number(node.time) - Number(node.callTime)
+      const ms = Number.isFinite(delta) ? Math.max(0, delta) : 0
       toolCalls += 1
       const name = node.name || node.call?.name || '(unnamed)'
       if (name === 'ask_user_question') {
@@ -38,7 +39,9 @@ export function foldNodes(nodes) {
         continue
       }
       toolMs += ms
-      const row = tools[name] ?? { calls: 0, ms: 0, maxMs: 0, errors: 0 }
+      const row = Object.prototype.hasOwnProperty.call(tools, name)
+        ? tools[name]
+        : { calls: 0, ms: 0, maxMs: 0, errors: 0 }
       tools[name] = {
         calls: row.calls + 1,
         ms: row.ms + ms,
@@ -53,7 +56,10 @@ export function foldNodes(nodes) {
     const timing = node.timing
     if (timing === undefined || timing === null) continue
     if (timing.stepStartTime !== null && timing.stepStartTime !== undefined) {
-      llmMs += Math.max(0, timing.completedTime - timing.stepStartTime)
+      const llmDelta = Number(timing.completedTime) - Number(timing.stepStartTime)
+      if (Number.isFinite(llmDelta)) {
+        llmMs += Math.max(0, llmDelta)
+      }
     }
   }
   // The window carries no step/end event, so a closed step is recovered as

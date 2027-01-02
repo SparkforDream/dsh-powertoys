@@ -3,6 +3,7 @@
  * IndexedDB custom audio clip storage (with legacy migration) and Web Audio playback.
  */
 import { AUDIO_DB, AUDIO_STORE, CUSTOM_CLIP, LEGACY_AUDIO_DB } from './constants.js'
+import { notifyStore } from './stores/config.js'
 
 /* --- IndexedDB: the chosen clip is a data URL, too big for localStorage --- */
 
@@ -71,6 +72,7 @@ async function writeClipToDb(dataUrl) {
       tx.objectStore(AUDIO_STORE).put(dataUrl, CUSTOM_CLIP)
       tx.oncomplete = () => resolve(true)
       tx.onerror = () => resolve(false)
+      tx.onabort = () => resolve(false)
     } catch (error) {
       resolve(false)
     }
@@ -332,12 +334,21 @@ export async function playSemanticEarcon(eventKind, config = {}) {
 }
 
 export async function playAlert(config) {
-  if (config.sound === 'file') {
-    const dataUrl = await clipGet()
+  const cfg = config ?? {}
+  const volume = Number.isFinite(Number(cfg.volume))
+    ? Math.min(1, Math.max(0, Number(cfg.volume)))
+    : 0.6
+  if (cfg.sound === 'file') {
+    let dataUrl = null
+    try {
+      dataUrl = await clipGet()
+    } catch {
+      dataUrl = null
+    }
     if (dataUrl !== null) {
       try {
         const audio = new window.Audio(dataUrl)
-        audio.volume = Math.min(1, Math.max(0, config.volume))
+        audio.volume = volume
         await audio.play()
         return
       } catch (error) {
@@ -346,5 +357,5 @@ export async function playAlert(config) {
       }
     }
   }
-  synth(config.sound === 'file' ? 'chime' : config.sound, config.volume)
+  synth(cfg.sound === 'file' ? 'chime' : cfg.sound, volume)
 }

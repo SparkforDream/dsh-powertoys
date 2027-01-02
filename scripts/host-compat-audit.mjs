@@ -63,13 +63,20 @@ function parseArgs(argv) {
 
 function openAsar(asarPath) {
   const fd = openSync(asarPath, 'r')
-  const hdrBuf = Buffer.alloc(16)
-  readSync(fd, hdrBuf, 0, 16, 0)
-  const jsonSize = hdrBuf.readUInt32LE(12)
-  const jsonBuf = Buffer.alloc(jsonSize)
-  readSync(fd, jsonBuf, 0, jsonSize, 16)
-  const header = JSON.parse(jsonBuf.toString('utf8'))
-  const baseOffset = 16 + hdrBuf.readUInt32LE(4) - 8
+  let header
+  let baseOffset
+  try {
+    const hdrBuf = Buffer.alloc(16)
+    readSync(fd, hdrBuf, 0, 16, 0)
+    const jsonSize = hdrBuf.readUInt32LE(12)
+    const jsonBuf = Buffer.alloc(jsonSize)
+    readSync(fd, jsonBuf, 0, jsonSize, 16)
+    header = JSON.parse(jsonBuf.toString('utf8'))
+    baseOffset = 16 + hdrBuf.readUInt32LE(4) - 8
+  } catch (err) {
+    try { closeSync(fd) } catch {}
+    throw err
+  }
 
   const fileCache = new Map()
 
@@ -77,7 +84,7 @@ function openAsar(asarPath) {
     if (fileCache.has(relPath)) return fileCache.get(relPath)
     let cur = header
     for (const seg of relPath.split('/')) {
-      cur = cur?.files?.[seg]
+      cur = (cur?.files && Object.prototype.hasOwnProperty.call(cur.files, seg)) ? cur.files[seg] : null
       if (!cur) {
         fileCache.set(relPath, null)
         return null

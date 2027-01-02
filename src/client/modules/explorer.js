@@ -2,7 +2,7 @@
 /**
  * Workspace folder opener button (`explorer`).
  */
-import { React, useCallback, useState } from '../react.js'
+import { React, useCallback, useEffect, useRef, useState } from '../react.js'
 import { hostRouteUrl } from '../constants.js'
 import { FolderIcon } from '../icons.js'
 import { useFeatureEnabled, useHubMode } from '../stores/config.js'
@@ -27,13 +27,20 @@ let fileManagerAppPromise = null
 export function resolveFileManagerApp() {
   if (fileManagerAppPromise === null) {
     const preferred = ['explorer', 'finder', 'files']
-    fileManagerAppPromise = fetch(hostRouteUrl('open-in-app/apps'))
-      .then(res => (res.ok ? res.json() : null))
+    const pending = fetch(hostRouteUrl('open-in-app/apps'))
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json()
+      })
       .then(data => {
         const apps = Array.isArray(data?.apps) ? data.apps : []
         return preferred.find(id => apps.includes(id)) ?? 'explorer'
       })
-      .catch(() => 'explorer')
+      .catch(() => {
+        if (fileManagerAppPromise === pending) fileManagerAppPromise = null
+        return 'explorer'
+      })
+    fileManagerAppPromise = pending
   }
   return fileManagerAppPromise
 }
@@ -48,6 +55,10 @@ export function ExplorerButton({ useSessions, sessionId }) {
     return typeof projected === 'string' && projected ? projected : row?.cwd
   })
   const [state, setState] = useState('idle')
+  const resetTimerRef = useRef(null)
+  useEffect(() => () => {
+    if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current)
+  }, [])
   const title = cwd === undefined
     ? '工作区路径未知，暂不能打开'
     : `在资源管理器中打开：${cwd}`
@@ -66,7 +77,11 @@ export function ExplorerButton({ useSessions, sessionId }) {
       () => setState('error'),
     ).then(() => {
       // Clear a transient failure mark so one bad click is not permanent.
-      setTimeout(() => setState(current => (current === 'error' ? 'idle' : current)), 2600)
+      if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current)
+      resetTimerRef.current = setTimeout(() => {
+        resetTimerRef.current = null
+        setState(current => (current === 'error' ? 'idle' : current))
+      }, 2600)
     })
   }, [cwd, state])
 

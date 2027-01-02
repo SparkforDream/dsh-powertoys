@@ -92,10 +92,10 @@ export function resolveSnippetTemplate(template, builtins = {}, customValues = {
     if (name === 'cursor') {
       if (cursorIndex === null) cursorIndex = out.length
     } else if (SNIPPET_BUILTIN_VAR_SET.has(name)) {
-      const value = builtins?.[name]
+      const value = (builtins && Object.hasOwn(builtins, name)) ? builtins[name] : undefined
       out += value === undefined || value === null ? '' : String(value)
     } else if (SNIPPET_CUSTOM_VAR_RE.test(name)) {
-      const value = customValues?.[name]
+      const value = (customValues && Object.hasOwn(customValues, name)) ? customValues[name] : undefined
       out += value === undefined || value === null ? '' : String(value)
     } else {
       out += match[0]

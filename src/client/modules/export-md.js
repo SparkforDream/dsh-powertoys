@@ -116,9 +116,12 @@ export function renderLoadedNodesFallback(nodesIterable, { title, prefs, stats }
     }
     if (node.kind === 'tool-result' && prefs.includeTools) {
       const name = String(node.name || node.call?.name || '(tool)')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       const badge = node.isError === true ? '❌ 失败' : '✅ 成功'
       const text = extractClientContentText(node.content ?? node.output ?? '')
-      const body = text ? `\`\`\`text\n${text.slice(0, 4000)}\n\`\`\`` : '*（无输出）*'
+      const slice = text.slice(0, 4000)
+      const fence = slice.includes('```') ? '~~~~' : '```'
+      const body = slice ? `${fence}text\n${slice}\n${fence}` : '*（无输出）*'
       pushBlock('assistant', `<details>\n<summary>🔧 工具调用：<code>${name}</code>（${badge}）</summary>\n\n${body}\n\n</details>`)
     }
   }

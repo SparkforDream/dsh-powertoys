@@ -482,6 +482,7 @@ export function useComposerAssist({ sessionId, draftVaultEnabled, tokenEstimateE
       }
     }
 
+    let sendPurgeTimer = null
     const onSendButtonClick = event => {
       if (!draftVaultEnabled || !sid) return
       const target = event?.target
@@ -496,7 +497,9 @@ export function useComposerAssist({ sessionId, draftVaultEnabled, tokenEstimateE
       if (!isSubmit && !isSendLabel) return
       // Wait one tick for DSH to clear the composer after sending, then purge
       // the persisted draft so switching away and back can never resurrect it.
-      setTimeout(() => {
+      clearTimeout(sendPurgeTimer)
+      sendPurgeTimer = setTimeout(() => {
+        sendPurgeTimer = null
         const composer = locateComposerInput(document)
         const after = readComposerText(composer)
         if (after.trim() !== '') return
@@ -513,6 +516,7 @@ export function useComposerAssist({ sessionId, draftVaultEnabled, tokenEstimateE
     return () => {
       clearTimeout(saveTimer)
       clearTimeout(noticeTimer)
+      clearTimeout(sendPurgeTimer)
       document.removeEventListener('input', onInput, true)
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('click', onSendButtonClick, true)

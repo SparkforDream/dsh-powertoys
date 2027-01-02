@@ -637,11 +637,12 @@ export function FindBar() {
       if (readerMovedRef.current) return
       if (generation !== navigation) return
       const target = rangesRef.current[indexRef.current] ?? null
-      if (target === null) return
-      const rect = target.getBoundingClientRect()
+      const liveTarget = toLiveRange(target)
+      if (liveTarget === null) return
+      const rect = liveTarget.getBoundingClientRect()
       const box = container.getBoundingClientRect()
       if (rect.bottom >= box.top && rect.top <= box.bottom) return
-      reveal(container, target, false)
+      reveal(container, liveTarget, false)
     }, 420)
     return () => {
       clearTimeout(timer)

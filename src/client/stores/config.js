@@ -1084,7 +1084,7 @@ export function importAllConfig(rawInput) {
   let parsed = rawInput
   if (typeof rawInput === 'string') {
     try {
-      parsed = JSON.parse(rawInput)
+      parsed = JSON.parse(rawInput.replace(/^\uFEFF/, ''))
     } catch {
       return { ok: false, importedKeys: [], error: 'JSON 格式无效，无法解析配置文件' }
     }
@@ -1103,13 +1103,15 @@ export function importAllConfig(rawInput) {
     ? parsed.data
     : parsed
 
+  const hasFeatures = Boolean(data.features && typeof data.features === 'object' && !Array.isArray(data.features))
+  const hasNotify = Boolean(data.notify && typeof data.notify === 'object' && !Array.isArray(data.notify))
   const importedKeys = []
-  if (data.features && typeof data.features === 'object' && !Array.isArray(data.features)) {
-    featureStore.set(data.features, { syncNotify: false })
+  if (hasFeatures) {
+    featureStore.set(data.features, { syncNotify: !hasNotify })
     importedKeys.push('features')
   }
-  if (data.notify && typeof data.notify === 'object' && !Array.isArray(data.notify)) {
-    notifyStore.set(data.notify, { syncFeatures: false })
+  if (hasNotify) {
+    notifyStore.set(data.notify, { syncFeatures: !hasFeatures })
     importedKeys.push('notify')
   }
   if (data.exportPrefs && typeof data.exportPrefs === 'object' && !Array.isArray(data.exportPrefs)) {
