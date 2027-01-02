@@ -155,6 +155,7 @@ npm run audit:host   # 针对本机 DSH 运行兼容性检查
 
 完整记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
+- **[`v1.1.3`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.3)**：修复 Windows Node 20.12+/26 下插件一键更新 `EINVAL` 与并发竞态，并加固导出转义、防休眠子进程清理、任务栏徽章与统计日历分桶边界。
 - **[`v1.1.2`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.2)**：面向 DSH `0.4.0` 原生会话全文搜索移除自建跨会话搜索，精简界面与文档冗余文案，并修复防休眠多标签页选主错误。
 - **[`v1.1.1`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.1)**：移除快捷提示词弹层内排序按钮，统一收纳至设置页按分组管理，并修复长提示词卡片宽度溢出。
 - **[`v1.1.0`](https://github.com/SparkforDream/dsh-powertoys/releases/tag/v1.1.0)**：新增提示词排序与模板变量、Windows 任务栏进度状态、长会话提醒、Obsidian 直写交接笔记与按事件区分提示音。

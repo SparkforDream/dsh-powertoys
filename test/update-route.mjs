@@ -184,4 +184,105 @@ console.log('PASS  compareSemver orders stable and prerelease versions accuratel
   console.log('PASS  /powertoys/update enforces auth, semver validation, dev-link guard & profile update')
 }
 
-console.log('\nALL 4 UPDATE ROUTE TESTS PASSED')
+// 5. Synchronous EINVAL on Win32 .cmd spawn (CVE-2024-27980) must not hit TDZ and falls back to ComSpec
+{
+  const seen = []
+  const einvalSpawn = (cmd, args) => {
+    seen.push({ cmd, args })
+    if (/\.cmd$/i.test(cmd)) {
+      const e = new Error('spawn EINVAL')
+      e.code = 'EINVAL'
+      throw e
+    }
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => {}
+    queueMicrotask(() => child.emit('close', 0))
+    return child
+  }
+  const res = await performProfileUpdate(
+    { installer: 'npm', profileDir: 'C:\\mock\\.dsh\\profiles\\desktop' },
+    '1.1.3',
+    { spawn: einvalSpawn, platform: 'win32', registryUrl: 'https://evil.example/reg&calc' },
+  )
+  assert.equal(res.ok, true)
+  assert.equal(seen.length, 2)
+  assert.equal(seen[0].cmd, 'npm.cmd')
+  assert.equal(/cmd\.exe$/i.test(seen[1].cmd), true)
+  assert.equal(seen[1].args.includes('--registry=https://registry.npmjs.org'), true)
+  console.log('PASS  Win32 EINVAL .cmd spawn avoids TDZ crash, falls back cleanly via ComSpec, and sanitizes registryUrl')
+}
+
+// 6. Concurrent POST /powertoys/update race guard + runUpdate rejection safety
+{
+  let handler = null
+  let runCount = 0
+  let releaseUpdate = null
+  registerUpdateRoute({
+    inject(_deps, fn) {
+      fn({
+        connection: { requestRejection: () => undefined },
+        effect: f => f(),
+        webServer: { register: spec => { handler = spec.handler; return () => {} } },
+      })
+    },
+  }, {
+    env: {},
+    detectInstallContext: () => ({
+      packageName: 'dsh-powertoys',
+      currentVersion: '1.1.2',
+      profileDir: 'C:\\mock\\.dsh\\profiles\\desktop',
+      installer: 'npm',
+      isDevLink: false,
+      canAutoUpdate: true,
+      reason: '',
+    }),
+    fetchLatestReleaseInfo: async () => {
+      await new Promise(r => setTimeout(r, 20))
+      return {
+        ok: true,
+        latestVersion: '1.1.3',
+        registry: 'npmjs',
+        registryUrl: 'https://registry.npmjs.org',
+        tarballUrl: '',
+        releaseUrl: '',
+      }
+    },
+    performProfileUpdate: async () => {
+      runCount++
+      await new Promise(r => { releaseUpdate = r })
+      return { ok: true, tool: 'npm', installedVersion: '1.1.3' }
+    },
+  })
+
+  const invokePost = () => {
+    const req = new EventEmitter()
+    req.method = 'POST'
+    req.url = '/powertoys/update'
+    req.destroy = () => {}
+    let status = 200
+    let payload = ''
+    const res = {
+      set statusCode(v) { status = v },
+      get statusCode() { return status },
+      setHeader() {},
+      end(chunk) { payload = String(chunk ?? '') },
+    }
+    const p = handler(req, res).then(() => ({ status, body: JSON.parse(payload) }))
+    req.emit('data', Buffer.from('{}'))
+    req.emit('end')
+    return p
+  }
+
+  const p1 = invokePost()
+  const p2 = invokePost()
+  await new Promise(r => setTimeout(r, 60))
+  releaseUpdate?.()
+  const [r1, r2] = await Promise.all([p1, p2])
+  assert.deepEqual([r1.status, r2.status].sort((a, b) => a - b), [200, 409])
+  assert.equal(runCount, 1)
+  console.log('PASS  concurrent POST /powertoys/update requests cannot double-run installer')
+}
+
+console.log('\nALL 6 UPDATE ROUTE TESTS PASSED')
